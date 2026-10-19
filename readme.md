@@ -205,11 +205,11 @@ clogsearch: PASS (budget 4)
 
 <!-- BEGIN generated:machine -->
 ```
-AMD RYZEN AI MAX+ 395 w/ Radeon 8060S, 32 threads
-rustc 1.100.0-nightly (5ceaf6608 2026-09-25)
-llvm-mca 21.1.8, -mcpu=znver5
+11th Gen Intel(R) Core(TM) i5-1145G7 @ 2.60GHz, 8 threads
+rustc 1.98.0-nightly (f46ec5218 2026-06-30)
+llvm-mca 22.1.8, -mcpu=tigerlake
 RUSTFLAGS from .cargo/config.toml: ["-C", "target-cpu=native", "-C", "llvm-args=-force-vector-width=16"]
-commit 607f1ec, 2026-09-26
+commit b944d37 + uncommitted src changes, 2026-10-19
 ```
 <!-- END generated:machine -->
 
@@ -220,107 +220,107 @@ is better; `nop` is the chain's own overhead).
 | function                  | jodie ns | std ns | speedup |
 |:--------------------------|---------:|-------:|--------:|
 | `nop`                     |     0.00 |      - |       - |
-| `cbrt`                    |    11.51 |  16.10 |    1.4x |
-| `cbrt_unchecked`          |     8.86 |  16.10 |    1.8x |
-| `cbrt_accurate`           |    14.79 |  16.10 |    1.1x |
-| `cbrt_accurate_unchecked` |    12.84 |  16.10 |    1.3x |
-| `cbrt_fast`               |     6.24 |  16.10 |    2.6x |
-| `rcbrt`                   |    11.73 |      - |       - |
-| `pow_3_2`                 |     5.04 |      - |       - |
-| `pow_2_3`                 |    12.37 |      - |       - |
-| `smoothstep`              |     3.94 |      - |       - |
-| `smootherstep`            |     4.69 |      - |       - |
-| `exp2`                    |     6.25 |   6.78 |    1.1x |
-| `exp2_kf`                 |     5.08 |      - |       - |
-| `exp2_checked`            |     7.66 |   6.78 |    0.9x |
-| `exp10`                   |    10.21 |      - |       - |
-| `exp10_checked`           |    10.11 |      - |       - |
-| `log_2`                   |     8.34 |   8.17 |    1.0x |
-| `log_2_unchecked`         |     7.85 |   8.17 |    1.0x |
-| `sin`                     |    12.09 |  10.28 |    0.9x |
-| `cos`                     |    12.45 |  10.30 |    0.8x |
-| `sin_wide`                |    14.81 |  12.31 |    0.8x |
-| `cos_wide`                |    14.25 |  10.81 |    0.8x |
-| `tan_wide`                |    17.28 |  15.30 |    0.9x |
-| `sinpi`                   |     7.34 |      - |       - |
-| `cospi`                   |     8.36 |      - |       - |
-| `tanpi`                   |     9.42 |      - |       - |
-| `sinc_unnormalized`       |    17.07 |      - |       - |
-| `ln`                      |     8.42 |   8.28 |    1.0x |
-| `ln_unchecked`            |     7.59 |   8.28 |    1.1x |
-| `log10`                   |     8.60 |   8.70 |    1.0x |
-| `log10_unchecked`         |     7.81 |   8.70 |    1.1x |
-| `log1p`                   |    11.76 |  10.47 |    0.9x |
-| `log1pmx`                 |    13.55 |      - |       - |
-| `log2p1`                  |    11.87 |      - |       - |
-| `exp`                     |     8.50 |   7.40 |    0.9x |
-| `exp_scaled`              |     8.55 |      - |       - |
-| `exp_narrow`              |     7.77 |   7.40 |    1.0x |
-| `exp_checked`             |    10.13 |   7.40 |    0.7x |
-| `expm1`                   |     9.49 |   9.45 |    1.0x |
-| `expm1_narrow`            |     8.91 |   9.45 |    1.1x |
-| `exp_m1_over_x_narrow`    |    10.73 |      - |       - |
-| `exp2m1`                  |     8.58 |      - |       - |
-| `sinh`                    |    10.86 |  12.44 |    1.1x |
-| `sinh_narrow`             |    10.11 |  12.44 |    1.2x |
-| `cosh`                    |    10.46 |  12.49 |    1.2x |
-| `cosh_narrow`             |     9.68 |  12.49 |    1.3x |
-| `sinh_throughput`         |    11.95 |  12.44 |    1.0x |
-| `cosh_throughput`         |    11.56 |  12.49 |    1.1x |
-| `sinh_checked`            |    11.54 |  12.44 |    1.1x |
-| `cosh_checked`            |    11.18 |  12.49 |    1.1x |
-| `coshm1`                  |    12.09 |      - |       - |
-| `tanh`                    |    11.53 |  10.94 |    0.9x |
-| `tanh_grad`               |    13.86 |      - |       - |
-| `sigmoid`                 |    11.11 |      - |       - |
-| `sigmoid_fast`            |     5.40 |      - |       - |
-| `sigmoid_grad`            |    13.40 |      - |       - |
-| `logsigmoid`              |    14.03 |      - |       - |
-| `asinh`                   |    17.80 |  15.42 |    0.9x |
-| `acosh`                   |    15.72 |  14.82 |    0.9x |
-| `atanh`                   |    15.05 |  13.65 |    0.9x |
-| `asin`                    |     7.16 |   9.15 |    1.3x |
-| `asind`                   |     8.75 |      - |       - |
-| `asinpi`                  |     7.07 |      - |       - |
-| `acos`                    |     9.25 |   9.40 |    1.0x |
-| `acosd`                   |     9.77 |      - |       - |
-| `acospi`                  |     8.44 |      - |       - |
-| `atan`                    |    10.11 |  13.38 |    1.3x |
-| `atan_latency`            |    11.12 |  13.38 |    1.2x |
-| `atan_bounded`            |     7.03 |  13.38 |    1.9x |
-| `atand`                   |    12.24 |      - |       - |
-| `atan2`                   |    14.34 |  17.08 |    1.2x |
-| `atan2_latency`           |    14.40 |  17.08 |    1.2x |
-| `atan2_unchecked`         |    14.25 |  17.08 |    1.2x |
-| `atan2_pos`               |    15.83 |  17.08 |    1.1x |
-| `tan`                     |    14.95 |  13.63 |    0.9x |
-| `erf`                     |    10.50 |      - |       - |
-| `erfc`                    |    13.23 |      - |       - |
-| `logit`                   |    11.20 |      - |       - |
-| `xlogy`                   |     2.29 |      - |       - |
-| `xlog1py`                 |     2.31 |      - |       - |
+| `cbrt`                    |    12.74 |  21.19 |    1.7x |
+| `cbrt_unchecked`          |    10.31 |  21.19 |    2.1x |
+| `cbrt_accurate`           |    16.89 |  21.19 |    1.3x |
+| `cbrt_accurate_unchecked` |    15.56 |  21.19 |    1.4x |
+| `cbrt_fast`               |     6.83 |  21.19 |    3.1x |
+| `rcbrt`                   |    13.13 |      - |       - |
+| `pow_3_2`                 |     5.02 |      - |       - |
+| `pow_2_3`                 |    13.54 |      - |       - |
+| `smoothstep`              |     5.05 |      - |       - |
+| `smootherstep`            |     6.09 |      - |       - |
+| `exp2`                    |     8.29 |   9.47 |    1.1x |
+| `exp2_kf`                 |     5.48 |      - |       - |
+| `exp2_checked`            |    11.03 |   9.47 |    0.9x |
+| `exp10`                   |    12.16 |      - |       - |
+| `exp10_checked`           |    12.78 |      - |       - |
+| `log_2`                   |    10.16 |  10.18 |    1.0x |
+| `log_2_unchecked`         |     9.43 |  10.18 |    1.1x |
+| `sin`                     |    14.70 |  12.79 |    0.9x |
+| `cos`                     |    14.14 |  13.39 |    0.9x |
+| `sin_wide`                |    19.13 |  16.24 |    0.8x |
+| `cos_wide`                |    19.47 |  15.06 |    0.8x |
+| `tan_wide`                |    23.07 |  23.82 |    1.0x |
+| `sinpi`                   |    10.32 |      - |       - |
+| `cospi`                   |    11.07 |      - |       - |
+| `tanpi`                   |    12.27 |      - |       - |
+| `sinc_unnormalized`       |    21.76 |      - |       - |
+| `ln`                      |    10.23 |  10.31 |    1.0x |
+| `ln_unchecked`            |     9.34 |  10.31 |    1.1x |
+| `log10`                   |    10.46 |  12.23 |    1.2x |
+| `log10_unchecked`         |     9.44 |  12.23 |    1.3x |
+| `log1p`                   |    13.37 |  15.38 |    1.2x |
+| `log1pmx`                 |    15.15 |      - |       - |
+| `log2p1`                  |    13.00 |      - |       - |
+| `exp`                     |     9.87 |   9.61 |    1.0x |
+| `exp_scaled`              |    10.26 |      - |       - |
+| `exp_narrow`              |     9.18 |   9.61 |    1.0x |
+| `exp_checked`             |    12.50 |   9.61 |    0.8x |
+| `expm1`                   |    10.95 |  13.25 |    1.2x |
+| `expm1_narrow`            |    10.09 |  13.25 |    1.3x |
+| `exp_m1_over_x_narrow`    |    12.81 |      - |       - |
+| `exp2m1`                  |    11.63 |      - |       - |
+| `sinh`                    |    12.97 |  14.24 |    1.1x |
+| `sinh_narrow`             |    12.32 |  14.24 |    1.2x |
+| `cosh`                    |    12.52 |  14.30 |    1.1x |
+| `cosh_narrow`             |    11.99 |  14.30 |    1.2x |
+| `sinh_throughput`         |    14.59 |  14.24 |    1.0x |
+| `cosh_throughput`         |    14.17 |  14.30 |    1.0x |
+| `sinh_checked`            |    14.78 |  14.24 |    1.0x |
+| `cosh_checked`            |    14.29 |  14.30 |    1.0x |
+| `coshm1`                  |    16.15 |      - |       - |
+| `tanh`                    |    14.40 |  15.99 |    1.1x |
+| `tanh_grad`               |    17.87 |      - |       - |
+| `sigmoid`                 |    14.18 |      - |       - |
+| `sigmoid_fast`            |     7.75 |      - |       - |
+| `sigmoid_grad`            |    17.14 |      - |       - |
+| `logsigmoid`              |    16.94 |      - |       - |
+| `asinh`                   |    21.35 |  20.12 |    0.9x |
+| `acosh`                   |    18.22 |  19.29 |    1.1x |
+| `atanh`                   |    18.26 |  20.08 |    1.1x |
+| `asin`                    |     9.07 |  14.02 |    1.5x |
+| `asind`                   |    10.75 |      - |       - |
+| `asinpi`                  |     8.75 |      - |       - |
+| `acos`                    |    10.25 |  15.38 |    1.5x |
+| `acosd`                   |    11.18 |      - |       - |
+| `acospi`                  |    10.76 |      - |       - |
+| `atan`                    |    13.80 |  19.63 |    1.4x |
+| `atan_latency`            |    14.69 |  19.63 |    1.3x |
+| `atan_bounded`            |     7.99 |  19.63 |    2.5x |
+| `atand`                   |    15.99 |      - |       - |
+| `atan2`                   |    18.20 |  24.10 |    1.3x |
+| `atan2_latency`           |    18.68 |  24.10 |    1.3x |
+| `atan2_unchecked`         |    17.64 |  24.10 |    1.4x |
+| `atan2_pos`               |    19.58 |  24.10 |    1.2x |
+| `tan`                     |    17.56 |  19.57 |    1.1x |
+| `erf`                     |    14.62 |      - |       - |
+| `erfc`                    |    15.94 |      - |       - |
+| `logit`                   |    14.12 |      - |       - |
+| `xlogy`                   |     2.43 |      - |       - |
+| `xlog1py`                 |     2.39 |      - |       - |
 | `ldexp`                   |     0.00 |      - |       - |
-| `frexp`                   |     8.08 |      - |       - |
-| `erfinv`                  |    13.63 |      - |       - |
-| `erfc_inv`                |    21.39 |      - |       - |
-| `cabs`                    |    13.81 |      - |       - |
-| `carg`                    |    14.17 |      - |       - |
-| `cexp`                    |     9.74 |      - |       - |
-| `clog`                    |    23.13 |      - |       - |
-| `normalize2`              |     8.53 |      - |       - |
-| `hypot3`                  |     5.28 |      - |       - |
-| `rnorm3`                  |     7.22 |      - |       - |
-| `normalize3`              |     8.91 |      - |       - |
-| `hypot4`                  |     5.29 |      - |       - |
-| `rnorm4`                  |     7.22 |      - |       - |
-| `normalize4`              |     9.29 |      - |       - |
-| `rsqrt`                   |     6.39 |      - |       - |
-| `powf`                    |    22.71 |  12.89 |    0.6x |
-| `srgb_to_linear`          |    17.85 |      - |       - |
-| `linear_to_srgb`          |    15.88 |      - |       - |
-| `powf_unchecked`          |    20.51 |  12.89 |    0.6x |
-| `fmod`                    |     6.27 |      - |       - |
-| `fmod_unchecked`          |     5.03 |      - |       - |
+| `frexp`                   |     7.89 |      - |       - |
+| `erfinv`                  |    16.46 |      - |       - |
+| `erfc_inv`                |    23.91 |      - |       - |
+| `cabs`                    |    15.70 |      - |       - |
+| `carg`                    |    19.09 |      - |       - |
+| `cexp`                    |    12.43 |      - |       - |
+| `clog`                    |    26.19 |      - |       - |
+| `normalize2`              |     9.89 |      - |       - |
+| `hypot3`                  |     5.11 |      - |       - |
+| `rnorm3`                  |     7.64 |      - |       - |
+| `normalize3`              |    10.59 |      - |       - |
+| `hypot4`                  |     5.11 |      - |       - |
+| `rnorm4`                  |     7.63 |      - |       - |
+| `normalize4`              |    11.36 |      - |       - |
+| `rsqrt`                   |     6.61 |      - |       - |
+| `powf`                    |    28.05 |  17.21 |    0.6x |
+| `srgb_to_linear`          |    23.45 |      - |       - |
+| `linear_to_srgb`          |    21.74 |      - |       - |
+| `powf_unchecked`          |    25.02 |  17.21 |    0.7x |
+| `fmod`                    |     7.96 |      - |       - |
+| `fmod_unchecked`          |     6.61 |      - |       - |
 <!-- END generated:bench-latency -->
 
 Throughput: independent evals over `[f32; 4096]` (`examples/quickbench.rs`, min of 7, ns/element; lower
@@ -330,107 +330,107 @@ is better).
 | function                  | jodie ns | std ns | speedup |
 |:--------------------------|---------:|-------:|--------:|
 | `nop`                     |    0.018 |      - |       - |
-| `cbrt`                    |    0.137 |  2.383 |   17.4x |
-| `cbrt_unchecked`          |    0.089 |  2.383 |   26.8x |
-| `cbrt_accurate`           |    0.265 |  2.383 |    9.0x |
-| `cbrt_accurate_unchecked` |    0.170 |  2.383 |   14.0x |
-| `cbrt_fast`               |    0.061 |  2.383 |   39.1x |
-| `rcbrt`                   |    0.136 |      - |       - |
-| `pow_3_2`                 |    0.055 |      - |       - |
-| `pow_2_3`                 |    0.154 |      - |       - |
-| `smoothstep`              |    0.018 |      - |       - |
-| `smootherstep`            |    0.032 |      - |       - |
-| `exp2`                    |    0.049 |  1.183 |   24.1x |
-| `exp2_kf`                 |    0.048 |      - |       - |
-| `exp2_checked`            |    0.083 |  1.183 |   14.3x |
-| `exp10`                   |    0.112 |      - |       - |
-| `exp10_checked`           |    0.116 |      - |       - |
-| `log_2`                   |    0.124 |  1.337 |   10.8x |
-| `log_2_unchecked`         |    0.073 |  1.337 |   18.3x |
-| `sin`                     |    0.126 |  1.486 |   11.8x |
-| `cos`                     |    0.134 |  1.508 |   11.3x |
-| `sin_wide`                |    0.302 |  2.629 |    8.7x |
-| `cos_wide`                |    0.309 |  2.701 |    8.7x |
-| `tan_wide`                |    0.414 |  4.964 |   12.0x |
-| `sinpi`                   |    0.074 |      - |       - |
-| `cospi`                   |    0.075 |      - |       - |
-| `tanpi`                   |    0.163 |      - |       - |
-| `sinc_unnormalized`       |    0.317 |      - |       - |
-| `ln`                      |    0.126 |  1.372 |   10.9x |
-| `ln_unchecked`            |    0.073 |  1.372 |   18.8x |
-| `log10`                   |    0.128 |  2.000 |   15.6x |
-| `log10_unchecked`         |    0.079 |  2.000 |   25.3x |
-| `log1p`                   |    0.151 |  2.149 |   14.2x |
-| `log1pmx`                 |    0.200 |      - |       - |
-| `log2p1`                  |    0.157 |      - |       - |
-| `exp`                     |    0.082 |  1.188 |   14.5x |
-| `exp_scaled`              |    0.082 |      - |       - |
-| `exp_narrow`              |    0.057 |  1.188 |   20.8x |
-| `exp_checked`             |    0.098 |  1.188 |   12.1x |
-| `expm1`                   |    0.079 |  2.250 |   28.5x |
-| `expm1_narrow`            |    0.073 |  2.250 |   30.8x |
-| `exp_m1_over_x_narrow`    |    0.096 |      - |       - |
-| `exp2m1`                  |    0.083 |      - |       - |
-| `sinh`                    |    0.151 |  4.748 |   31.4x |
-| `sinh_narrow`             |    0.122 |  4.748 |   38.9x |
-| `cosh`                    |    0.133 |  4.737 |   35.6x |
-| `cosh_narrow`             |    0.098 |  4.737 |   48.3x |
-| `sinh_throughput`         |    0.133 |  4.748 |   35.7x |
-| `cosh_throughput`         |    0.107 |  4.737 |   44.3x |
-| `sinh_checked`            |    0.169 |  4.748 |   28.1x |
-| `cosh_checked`            |    0.145 |  4.737 |   32.7x |
-| `coshm1`                  |    0.183 |      - |       - |
-| `tanh`                    |    0.127 |  2.397 |   18.9x |
-| `tanh_grad`               |    0.156 |      - |       - |
-| `sigmoid`                 |    0.085 |      - |       - |
-| `sigmoid_fast`            |    0.024 |      - |       - |
-| `sigmoid_grad`            |    0.134 |      - |       - |
-| `logsigmoid`              |    0.201 |      - |       - |
-| `asinh`                   |    0.380 |  2.938 |    7.7x |
-| `acosh`                   |    0.340 |  2.741 |    8.1x |
-| `atanh`                   |    0.246 |  2.996 |   12.2x |
-| `asin`                    |    0.096 |  3.054 |   31.8x |
-| `asind`                   |    0.111 |      - |       - |
-| `asinpi`                  |    0.104 |      - |       - |
-| `acos`                    |    0.084 |  3.094 |   36.8x |
-| `acosd`                   |    0.090 |      - |       - |
-| `acospi`                  |    0.065 |      - |       - |
-| `atan`                    |    0.110 |  3.529 |   32.1x |
-| `atan_latency`            |    0.125 |  3.529 |   28.2x |
-| `atan_bounded`            |    0.062 |  3.529 |   56.9x |
-| `atand`                   |    0.125 |      - |       - |
-| `atan2`                   |    0.158 |  5.918 |   37.5x |
-| `atan2_latency`           |    0.179 |  5.918 |   33.1x |
-| `atan2_unchecked`         |    0.155 |  5.918 |   38.2x |
-| `atan2_pos`               |    0.173 |  5.918 |   34.2x |
-| `tan`                     |    0.190 |  3.231 |   17.0x |
-| `erf`                     |    0.156 |      - |       - |
-| `erfc`                    |    0.258 |      - |       - |
-| `logit`                   |    0.279 |      - |       - |
-| `xlogy`                   |    0.017 |      - |       - |
-| `xlog1py`                 |    0.017 |      - |       - |
-| `ldexp`                   |    0.163 |      - |       - |
-| `frexp`                   |    0.050 |      - |       - |
-| `erfinv`                  |    0.369 |      - |       - |
-| `erfc_inv`                |    0.581 |      - |       - |
-| `cabs`                    |    0.116 |      - |       - |
-| `carg`                    |    0.212 |      - |       - |
-| `cexp`                    |    0.100 |      - |       - |
-| `clog`                    |    1.489 |      - |       - |
-| `normalize2`              |    0.099 |      - |       - |
-| `hypot3`                  |    0.054 |      - |       - |
-| `rnorm3`                  |    0.085 |      - |       - |
-| `normalize3`              |    0.101 |      - |       - |
-| `hypot4`                  |    0.054 |      - |       - |
-| `rnorm4`                  |    0.085 |      - |       - |
-| `normalize4`              |    0.103 |      - |       - |
-| `rsqrt`                   |    0.097 |      - |       - |
-| `powf`                    |    0.766 |  2.646 |    3.5x |
-| `srgb_to_linear`          |    0.290 |      - |       - |
-| `linear_to_srgb`          |    0.280 |      - |       - |
-| `powf_unchecked`          |    0.605 |  2.646 |    4.4x |
-| `fmod`                    |    0.076 |      - |       - |
-| `fmod_unchecked`          |    0.031 |      - |       - |
+| `cbrt`                    |    0.278 |  3.943 |   14.2x |
+| `cbrt_unchecked`          |    0.205 |  3.943 |   19.2x |
+| `cbrt_accurate`           |    0.466 |  3.943 |    8.5x |
+| `cbrt_accurate_unchecked` |    0.365 |  3.943 |   10.8x |
+| `cbrt_fast`               |    0.189 |  3.943 |   20.9x |
+| `rcbrt`                   |    0.249 |      - |       - |
+| `pow_3_2`                 |    0.175 |      - |       - |
+| `pow_2_3`                 |    0.312 |      - |       - |
+| `smoothstep`              |    0.075 |      - |       - |
+| `smootherstep`            |    0.104 |      - |       - |
+| `exp2`                    |    0.189 |  2.367 |   12.5x |
+| `exp2_kf`                 |    0.119 |      - |       - |
+| `exp2_checked`            |    0.292 |  2.367 |    8.1x |
+| `exp10`                   |    0.249 |      - |       - |
+| `exp10_checked`           |    0.321 |      - |       - |
+| `log_2`                   |    0.278 |  2.847 |   10.2x |
+| `log_2_unchecked`         |    0.233 |  2.847 |   12.2x |
+| `sin`                     |    0.277 |  3.113 |   11.2x |
+| `cos`                     |    0.248 |  3.160 |   12.7x |
+| `sin_wide`                |    0.457 |  5.381 |   11.8x |
+| `cos_wide`                |    0.519 |  5.342 |   10.3x |
+| `tan_wide`                |    0.618 | 10.405 |   16.8x |
+| `sinpi`                   |    0.254 |      - |       - |
+| `cospi`                   |    0.262 |      - |       - |
+| `tanpi`                   |    0.457 |      - |       - |
+| `sinc_unnormalized`       |    0.546 |      - |       - |
+| `ln`                      |    0.280 |  2.811 |   10.0x |
+| `ln_unchecked`            |    0.233 |  2.811 |   12.1x |
+| `log10`                   |    0.287 |  3.867 |   13.5x |
+| `log10_unchecked`         |    0.233 |  3.867 |   16.6x |
+| `log1p`                   |    0.363 |  4.703 |   13.0x |
+| `log1pmx`                 |    0.481 |      - |       - |
+| `log2p1`                  |    0.393 |      - |       - |
+| `exp`                     |    0.262 |  2.377 |    9.1x |
+| `exp_scaled`              |    0.277 |      - |       - |
+| `exp_narrow`              |    0.189 |  2.377 |   12.6x |
+| `exp_checked`             |    0.292 |  2.377 |    8.1x |
+| `expm1`                   |    0.219 |  4.908 |   22.4x |
+| `expm1_narrow`            |    0.204 |  4.908 |   24.1x |
+| `exp_m1_over_x_narrow`    |    0.276 |      - |       - |
+| `exp2m1`                  |    0.248 |      - |       - |
+| `sinh`                    |    0.394 |  5.587 |   14.2x |
+| `sinh_narrow`             |    0.306 |  5.587 |   18.3x |
+| `cosh`                    |    0.335 |  5.536 |   16.5x |
+| `cosh_narrow`             |    0.248 |  5.536 |   22.3x |
+| `sinh_throughput`         |    0.408 |  5.587 |   13.7x |
+| `cosh_throughput`         |    0.350 |  5.536 |   15.8x |
+| `sinh_checked`            |    0.423 |  5.587 |   13.2x |
+| `cosh_checked`            |    0.365 |  5.536 |   15.2x |
+| `coshm1`                  |    0.496 |      - |       - |
+| `tanh`                    |    0.366 |  4.911 |   13.4x |
+| `tanh_grad`               |    0.409 |      - |       - |
+| `sigmoid`                 |    0.292 |      - |       - |
+| `sigmoid_fast`            |    0.104 |      - |       - |
+| `sigmoid_grad`            |    0.379 |      - |       - |
+| `logsigmoid`              |    0.411 |      - |       - |
+| `asinh`                   |    0.843 |  5.800 |    6.9x |
+| `acosh`                   |    0.729 |  5.358 |    7.3x |
+| `atanh`                   |    0.543 |  6.060 |   11.2x |
+| `asin`                    |    0.254 |  5.607 |   22.1x |
+| `asind`                   |    0.283 |      - |       - |
+| `asinpi`                  |    0.277 |      - |       - |
+| `acos`                    |    0.220 |  5.629 |   25.6x |
+| `acosd`                   |    0.232 |      - |       - |
+| `acospi`                  |    0.201 |      - |       - |
+| `atan`                    |    0.313 |  5.989 |   19.1x |
+| `atan_latency`            |    0.272 |  5.989 |   22.0x |
+| `atan_bounded`            |    0.171 |  5.989 |   35.0x |
+| `atand`                   |    0.337 |      - |       - |
+| `atan2`                   |    0.471 |  9.606 |   20.4x |
+| `atan2_latency`           |    0.390 |  9.606 |   24.6x |
+| `atan2_unchecked`         |    0.474 |  9.606 |   20.3x |
+| `atan2_pos`               |    0.481 |  9.606 |   20.0x |
+| `tan`                     |    0.396 |  6.164 |   15.6x |
+| `erf`                     |    0.474 |      - |       - |
+| `erfc`                    |    0.658 |      - |       - |
+| `logit`                   |    0.780 |      - |       - |
+| `xlogy`                   |    0.039 |      - |       - |
+| `xlog1py`                 |    0.037 |      - |       - |
+| `ldexp`                   |    0.262 |      - |       - |
+| `frexp`                   |    0.101 |      - |       - |
+| `erfinv`                  |    0.787 |      - |       - |
+| `erfc_inv`                |    1.126 |      - |       - |
+| `cabs`                    |    0.231 |      - |       - |
+| `carg`                    |    0.501 |      - |       - |
+| `cexp`                    |    0.306 |      - |       - |
+| `clog`                    |    3.145 |      - |       - |
+| `normalize2`              |    0.327 |      - |       - |
+| `hypot3`                  |    0.175 |      - |       - |
+| `rnorm3`                  |    0.321 |      - |       - |
+| `normalize3`              |    0.342 |      - |       - |
+| `hypot4`                  |    0.175 |      - |       - |
+| `rnorm4`                  |    0.321 |      - |       - |
+| `normalize4`              |    0.349 |      - |       - |
+| `rsqrt`                   |    0.321 |      - |       - |
+| `powf`                    |    1.434 |  5.818 |    4.1x |
+| `srgb_to_linear`          |    0.616 |      - |       - |
+| `linear_to_srgb`          |    0.585 |      - |       - |
+| `powf_unchecked`          |    1.235 |  5.818 |    4.7x |
+| `fmod`                    |    0.160 |      - |       - |
+| `fmod_unchecked`          |    0.146 |      - |       - |
 <!-- END generated:bench-throughput -->
 
 Theoretical cost from llvm-mca (`examples/mca.rs`, 100 iterations). Latency: branchless core, 64-deep
@@ -440,124 +440,124 @@ cycles/element; `?` = no throughput region (branchy, see `examples/mca_target.rs
 <!-- BEGIN generated:mca -->
 | function                  | latency (cyc) | throughput (cyc/elem) |
 |:--------------------------|--------------:|----------------------:|
-| `nop`                     |          1.00 |                 0.069 |
-| `fast_round_int`          |         11.00 |                 0.170 |
-| `std_round`               |         11.00 |                 0.140 |
-| `cbrt`                    |         32.80 |                 1.371 |
-| `cbrt_wrapped`            |         44.02 |                     ? |
-| `cbrt_unchecked`          |         32.80 |                 1.067 |
-| `cbrt_accurate`           |         56.00 |                 2.092 |
-| `cbrt_accurate_unchecked` |         56.00 |                 1.591 |
-| `cbrt_fast`               |         27.03 |                 0.592 |
-| `rcbrt`                   |         61.00 |                 1.239 |
-| `pow_3_2`                 |         22.00 |                 0.637 |
-| `pow_2_3`                 |         49.13 |                 1.364 |
-| `smoothstep`              |         29.00 |                 0.704 |
-| `smootherstep`            |         33.00 |                 0.893 |
-| `exp2`                    |         27.00 |                 0.642 |
-| `exp2_kf`                 |         21.02 |                 0.647 |
-| `exp2_checked`            |         34.02 |                 2.318 |
-| `exp10`                   |         45.00 |                 1.147 |
-| `exp10_checked`           |         46.02 |                 3.444 |
-| `log2`                    |         36.02 |                 1.488 |
-| `log2_unchecked`          |         36.02 |                 0.929 |
-| `sin`                     |         58.98 |                 1.107 |
-| `sin_wide`                |         53.31 |                 2.207 |
-| `cos_wide`                |         51.86 |                 2.508 |
-| `cos`                     |         56.98 |                 1.411 |
-| `sinpi`                   |         32.03 |                 0.923 |
-| `cospi`                   |         36.98 |                 0.902 |
-| `tanpi`                   |         77.98 |                 2.118 |
-| `sinc_unnormalized`       |         62.31 |                 2.506 |
-| `ln`                      |         47.19 |                 1.574 |
-| `ln_unchecked`            |         36.02 |                 0.926 |
-| `log10`                   |         47.19 |                 1.552 |
-| `log10_unchecked`         |         36.03 |                 0.988 |
-| `log1p`                   |         45.00 |                 1.521 |
-| `log1pmx`                 |         53.11 |                 2.389 |
-| `log2p1`                  |         46.00 |                 1.706 |
-| `log10p1`                 |         46.06 |                 1.768 |
-| `exp`                     |         38.00 |                 1.071 |
-| `exp_scaled`              |         38.00 |                 1.080 |
-| `exp_narrow`              |         35.00 |                 0.807 |
-| `exp_checked`             |         46.02 |                 3.319 |
-| `expm1`                   |         43.02 |                 0.951 |
-| `expm1_narrow`            |         40.02 |                 0.911 |
-| `expm1_checked`           |         47.02 |                 1.140 |
-| `exp_m1_over_x_narrow`    |         67.03 |                 1.351 |
-| `exp2m1`                  |         49.00 |                 0.894 |
-| `exp10m1`                 |         52.03 |                 1.187 |
-| `sinh`                    |         48.00 |                 1.732 |
-| `sinh_narrow`             |         45.00 |                 1.489 |
-| `cosh`                    |         47.00 |                 1.417 |
-| `cosh_narrow`             |         44.00 |                 1.161 |
-| `sinh_throughput_fn`      |         56.00 |                 1.704 |
-| `cosh_throughput_fn`      |         55.00 |                 1.380 |
-| `sinh_checked`            |         52.00 |                 1.917 |
-| `cosh_checked`            |         51.00 |                 3.694 |
-| `coshm1`                  |         59.00 |                 2.186 |
-| `tanh`                    |         61.02 |                 3.509 |
-| `tanh_grad`               |         66.13 |                 1.656 |
-| `sigmoid`                 |         53.00 |                 3.258 |
-| `sigmoid_fast`            |         22.00 |                 1.754 |
-| `sigmoid_grad`            |         64.11 |                 1.597 |
-| `logsigmoid`              |         76.03 |                 2.108 |
-| `logsigmoid_checked`      |         70.22 |                 2.166 |
-| `gelu`                    |         67.50 |                 3.241 |
-| `silu`                    |         56.13 |                 1.347 |
-| `silu_checked`            |         58.99 |                 1.400 |
-| `softsign`                |         19.02 |                 0.449 |
-| `sqrt1pm1`                |         36.02 |                 1.074 |
-| `asinh`                   |         72.44 |                 3.530 |
-| `acosh`                   |         95.13 |                 3.326 |
-| `atanh`                   |        101.03 |                 2.284 |
-| `asin`                    |         61.66 |                 1.447 |
-| `asind`                   |         74.92 |                 1.436 |
-| `asinpi`                  |         65.86 |                 1.416 |
-| `acos`                    |         43.05 |                 1.242 |
-| `acosd`                   |         50.05 |                 1.312 |
-| `acospi`                  |         36.00 |                 0.901 |
-| `atan`                    |         48.28 |                 1.434 |
-| `atan_latency`            |         49.02 |                 1.399 |
-| `atan_bounded`            |         31.99 |                 0.766 |
-| `atand`                   |         56.11 |                 1.502 |
-| `atan2`                   |         52.14 |                 1.449 |
-| `atan2_unchecked`         |         52.11 |                 1.398 |
-| `atan2_latency`           |         52.05 |                 1.464 |
-| `atan2_pos`               |         56.23 |                 1.475 |
-| `tan`                     |         71.00 |                 5.571 |
-| `tan_wide`                |         65.25 |                 2.997 |
-| `erf`                     |         81.05 |                 2.114 |
-| `erfc`                    |         61.84 |                 3.087 |
-| `logit`                   |         60.14 |                 3.516 |
-| `xlogy`                   |         60.73 |                 1.518 |
-| `xlog1py`                 |         48.11 |                 1.583 |
-| `erfinv`                  |         48.13 |                 3.843 |
-| `erfc_inv`                |        117.81 |                 5.217 |
-| `clog_re`                 |        264.89 |                 9.264 |
-| `cabs`                    |         36.13 |                 0.862 |
-| `carg`                    |         63.72 |                 1.852 |
-| `normalize2`              |         40.02 |                 1.103 |
-| `hypot3`                  |         23.13 |                 0.796 |
-| `rnorm3`                  |         34.13 |                 1.140 |
-| `normalize3`              |         43.02 |                 1.186 |
-| `hypot4`                  |         23.13 |                 0.796 |
-| `rnorm4`                  |         34.13 |                 1.140 |
-| `normalize4`              |         46.02 |                 1.191 |
-| `diff_of_products`        |         11.00 |                 0.236 |
-| `cross2`                  |         11.00 |                 0.236 |
-| `rsqrt`                   |         30.00 |                 1.072 |
-| `powf`                    |        103.31 |                 5.218 |
-| `powf_pos`                |         96.80 |                 5.154 |
-| `srgb_to_linear`          |         55.02 |                 2.605 |
-| `linear_to_srgb`          |         74.30 |                 2.431 |
-| `signed_pow`              |         98.75 |                 4.907 |
-| `powf_unchecked`          |         92.59 |                 4.781 |
-| `fmod`                    |         26.08 |                     ? |
-| `fmod_checked`            |          8.88 |                     ? |
-| `fmod_unchecked`          |         22.00 |                 0.453 |
-| `rem_euclid`              |         30.08 |                     ? |
-| `div_euclid`              |         28.00 |                     ? |
+| `nop`                     |          0.85 |                 0.069 |
+| `fast_round_int`          |         14.00 |                 0.168 |
+| `std_round`               |         18.00 |                 0.204 |
+| `cbrt`                    |         35.06 |                 1.216 |
+| `cbrt_wrapped`            |         49.05 |                     ? |
+| `cbrt_unchecked`          |         35.06 |                 0.776 |
+| `cbrt_accurate`           |         63.00 |                 2.388 |
+| `cbrt_accurate_unchecked` |         63.00 |                 1.414 |
+| `cbrt_fast`               |         28.05 |                 0.682 |
+| `rcbrt`                   |         60.95 |                 1.171 |
+| `pow_3_2`                 |         21.00 |                 0.763 |
+| `pow_2_3`                 |         55.13 |                 1.299 |
+| `smoothstep`              |         36.00 |                 0.772 |
+| `smootherstep`            |         40.00 |                 0.796 |
+| `exp2`                    |         35.00 |                 0.854 |
+| `exp2_kf`                 |         22.00 |                 0.515 |
+| `exp2_checked`            |         47.00 |                 1.026 |
+| `exp10`                   |         52.00 |                 1.217 |
+| `exp10_checked`           |         55.00 |                 1.281 |
+| `log2`                    |         38.06 |                 1.201 |
+| `log2_unchecked`          |         38.06 |                 0.963 |
+| `sin`                     |         63.00 |                 1.281 |
+| `sin_wide`                |         60.38 |                 1.734 |
+| `cos_wide`                |         59.75 |                 1.948 |
+| `cos`                     |         60.00 |                 1.160 |
+| `sinpi`                   |         42.02 |                 0.849 |
+| `cospi`                   |         47.00 |                 0.931 |
+| `tanpi`                   |         77.05 |                 1.727 |
+| `sinc_unnormalized`       |         71.39 |                 2.080 |
+| `ln`                      |         49.13 |                 1.221 |
+| `ln_unchecked`            |         38.06 |                 0.963 |
+| `log10`                   |         48.16 |                 1.219 |
+| `log10_unchecked`         |         38.06 |                 0.961 |
+| `log1p`                   |         51.25 |                 1.655 |
+| `log1pmx`                 |         58.08 |                 2.025 |
+| `log2p1`                  |         52.00 |                 1.684 |
+| `log10p1`                 |         52.02 |                 1.718 |
+| `exp`                     |         42.00 |                 1.145 |
+| `exp_scaled`              |         43.00 |                 1.219 |
+| `exp_narrow`              |         38.00 |                 0.835 |
+| `exp_checked`             |         54.00 |                 1.162 |
+| `expm1`                   |         47.00 |                 0.994 |
+| `expm1_narrow`            |         43.00 |                 0.900 |
+| `expm1_checked`           |         55.00 |                 0.973 |
+| `exp_m1_over_x_narrow`    |         61.03 |                 1.123 |
+| `exp2m1`                  |         52.00 |                 0.983 |
+| `exp10m1`                 |         55.00 |                 1.038 |
+| `sinh`                    |         54.00 |                 1.715 |
+| `sinh_narrow`             |         50.00 |                 1.339 |
+| `cosh`                    |         53.00 |                 1.512 |
+| `cosh_narrow`             |         49.00 |                 1.117 |
+| `sinh_throughput_fn`      |         62.00 |                 1.684 |
+| `cosh_throughput_fn`      |         61.00 |                 1.407 |
+| `sinh_checked`            |         62.00 |                 1.750 |
+| `cosh_checked`            |         61.00 |                 1.516 |
+| `coshm1`                  |         68.00 |                 2.046 |
+| `tanh`                    |         63.00 |                 1.349 |
+| `tanh_grad`               |         77.09 |                 1.679 |
+| `sigmoid`                 |         61.00 |                 1.038 |
+| `sigmoid_fast`            |         33.00 |                 0.518 |
+| `sigmoid_grad`            |         74.08 |                 1.421 |
+| `logsigmoid`              |         75.11 |                 1.814 |
+| `logsigmoid_checked`      |         75.56 |                 1.852 |
+| `gelu`                    |         71.88 |                 2.856 |
+| `silu`                    |         65.02 |                 1.102 |
+| `silu_checked`            |         60.97 |                 1.177 |
+| `softsign`                |         21.02 |                 0.639 |
+| `sqrt1pm1`                |         36.02 |                 1.431 |
+| `asinh`                   |         74.48 |                 3.316 |
+| `acosh`                   |         97.88 |                 3.038 |
+| `atanh`                   |        100.83 |                 2.382 |
+| `asin`                    |         60.91 |                 1.022 |
+| `asind`                   |         72.61 |                 1.149 |
+| `asinpi`                  |         64.84 |                 1.085 |
+| `acos`                    |         44.02 |                 0.838 |
+| `acosd`                   |         49.02 |                 0.902 |
+| `acospi`                  |         39.99 |                 0.773 |
+| `atan`                    |         58.27 |                 1.477 |
+| `atan_latency`            |         61.99 |                 1.276 |
+| `atan_bounded`            |         34.00 |                 0.651 |
+| `atand`                   |         68.08 |                 1.381 |
+| `atan2`                   |         64.19 |                 1.399 |
+| `atan2_unchecked`         |         64.08 |                 1.397 |
+| `atan2_latency`           |         66.09 |                 1.312 |
+| `atan2_pos`               |         69.19 |                 1.480 |
+| `tan`                     |         75.00 |                 1.739 |
+| `tan_wide`                |         66.44 |                 2.406 |
+| `erf`                     |         87.00 |                 1.730 |
+| `erfc`                    |         63.03 |                 2.654 |
+| `logit`                   |         63.94 |                 3.029 |
+| `xlogy`                   |         59.88 |                 1.392 |
+| `xlog1py`                 |         55.03 |                 1.688 |
+| `erfinv`                  |         48.40 |                 3.236 |
+| `erfc_inv`                |        111.86 |                 4.511 |
+| `clog_re`                 |        295.41 |                11.280 |
+| `cabs`                    |         57.19 |                 0.910 |
+| `carg`                    |         72.98 |                 2.158 |
+| `normalize2`              |         41.02 |                 1.396 |
+| `hypot3`                  |         21.11 |                 0.766 |
+| `rnorm3`                  |         32.02 |                 1.389 |
+| `normalize3`              |         45.00 |                 1.479 |
+| `hypot4`                  |         21.11 |                 0.766 |
+| `rnorm4`                  |         32.02 |                 1.389 |
+| `normalize4`              |         49.00 |                 1.523 |
+| `diff_of_products`        |         13.00 |                 0.204 |
+| `cross2`                  |         13.00 |                 0.204 |
+| `rsqrt`                   |         28.00 |                 1.381 |
+| `powf`                    |        113.89 |                 6.286 |
+| `powf_pos`                |        109.25 |                 5.798 |
+| `srgb_to_linear`          |        104.30 |                 2.606 |
+| `linear_to_srgb`          |         87.67 |                 2.706 |
+| `signed_pow`              |        112.23 |                 6.045 |
+| `powf_unchecked`          |        106.13 |                 5.541 |
+| `fmod`                    |         35.13 |                     ? |
+| `fmod_checked`            |         35.17 |                     ? |
+| `fmod_unchecked`          |         28.00 |                 0.643 |
+| `rem_euclid`              |         40.08 |                     ? |
+| `div_euclid`              |         32.03 |                     ? |
 <!-- END generated:mca -->
 
 # tools
