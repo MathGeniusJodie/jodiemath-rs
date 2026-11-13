@@ -2811,7 +2811,17 @@ pub fn clog(re: f32, im: f32) -> (f32, f32) {
     (log_mag, carg(re, im))
 }
 
-/// `(log2(1+s) - s*log2(e)) / s^2` over `s` in `[2^-0.5 - 1, 2^0.5 - 1]`.
+/// Whether `log2_f64` splits each octave into quarter steps. That trades 5 of
+/// its polynomial's f64 fmas for 3 compares and 9 blends. AVX-512 parts with
+/// one 512-bit FMA unit run f64 arithmetic on port 0 only and the compares and
+/// blends on port 5, so `powf` gets about 20% faster on the i5-1145G7.
+/// AVX2 blends share the FMA ports and the selects need their f32 masks
+/// widened to 64 bits, which made it 0-20% slower there, and 2 steps with
+/// 1 compare still 0-10% slower.
+const LOG2_QUARTER_STEPS: bool = cfg!(target_feature = "avx512f");
+
+/// `(log2(1+s) - s*log2(e)) / s^2` over `s` in `[2^-0.5 - 1, 2^0.5 - 1]`,
+/// rel err 2^-34.8.
 const LOG2_Q_F64: [f64; 12] = [
     -7.213_475_205_084_016e-1,
     4.808_983_510_959_339e-1,
@@ -2827,6 +2837,32 @@ const LOG2_Q_F64: [f64; 12] = [
     7.781_246_573_228_973e-2,
 ];
 
+/// [`LOG2_Q_F64`] over `s` in `[2^-0.125 - 1, 2^0.125 - 1]`, the range
+/// [`LOG2_QUARTER_STEPS`] leaves, rel err 2^-35.9.
+const LOG2_Q_F64_QUARTER: [f64; 7] = [
+    -0.7213475222951499,
+    0.4808983487841214,
+    -0.36067176266101636,
+    0.28853511061663034,
+    -0.24098773420841169,
+    0.20766938334107624,
+    -0.13952975354231842,
+];
+
+/// `log2_f64`'s quarter steps, ascending: from `m >= 2^((2j-1)/8)` on,
+/// `m * 2^(-j/4)` is back in `[2^-1/8, 2^1/8)` and `j/4` joins `k`. The f64
+/// rounding of `2^(-j/4)` moves `log2` by about `2^-54`, which against
+/// `|log2(m)| >= 1/8` there is far below the polynomial's `2^-35.9`.
+const LOG2_QUARTERS: [(f32, f64, f32); 3] = [
+    (1.090_507_7, 0.840_896_415_253_714_5, 0.25),
+    (1.296_839_6, std::f64::consts::FRAC_1_SQRT_2, 0.5),
+    (1.542_210_8, 0.594_603_557_501_360_5, 0.75),
+];
+
+/// `log2_f64`'s octave split: the bits of `2^-1/8` with quarter steps, so `m`
+/// lands in `[2^-1/8, 2^7/8)`, else of `2^-1/2`, for `[2^-1/2, 2^1/2)`.
+const LOG2_SPLIT: i32 = if LOG2_QUARTER_STEPS { 0x3f6a_c0c7 } else { 0x3f35_04f3 };
+
 /// `log2(x)` in f64, for positive finite `x` (denormals included). The `powf`
 /// family's log half.
 ///
@@ -2836,32 +2872,58 @@ const LOG2_Q_F64: [f64; 12] = [
 /// passes through the final fmas unchanged. Patching `k` costs one 16-lane
 /// select each; patching the f64 result cost two 8-lane ones plus widening
 /// `x * x` separately.
+///
+/// With [`LOG2_QUARTER_STEPS`], `m == 1` stays at step 0 with `c == 1`, so
+/// `log2` near 1 keeps its relative accuracy: no `j/4` cancels against it.
 #[inline(always)]
 #[allow(clippy::neg_cmp_op_on_partial_ord)] // `!(x < inf)` catches NaN too
 fn log2_f64<const EDGES: bool>(x: f32) -> f64 {
     let (xs, koff) = denormal_rescale!(x);
-    // Decompose x = 2^k * m with m in [2^-0.5, 2^0.5).
-    let e = (xs.to_bits() as i32).wrapping_sub(0x3f3504f3) >> 23;
+    // Decompose x = 2^e * m.
+    let e = (xs.to_bits() as i32).wrapping_sub(LOG2_SPLIT) >> 23;
     let m = f32::from_bits((xs.to_bits() as i32).wrapping_sub(e << 23) as u32);
-    let k = e as f32 + koff;
+    let mut k = e as f32 + koff;
+    let mut c = 1.0;
+    if LOG2_QUARTER_STEPS {
+        let mut j = 0.0;
+        for (t, ct, jt) in LOG2_QUARTERS {
+            if m >= t {
+                (c, j) = (ct, jt);
+            }
+        }
+        // Exact: e and koff are integers, j a multiple of 1/4.
+        k += j;
+    }
     let k = if EDGES && x == 0.0 { f32::NEG_INFINITY } else { k };
     let k = if EDGES && !(x < f32::INFINITY) { x * x } else { k };
     let k = k as f64;
-    let s = (m as f64) - 1.0;
-    let c = LOG2_Q_F64;
+    // Exactly m - 1 when c == 1.
+    let s = f64::mul_add(m as f64, c, -1.0);
     let s2 = s * s;
-    let s4 = s2 * s2;
-    let p0 = f64::mul_add(c[1], s, c[0]);
-    let p1 = f64::mul_add(c[3], s, c[2]);
-    let p2 = f64::mul_add(c[5], s, c[4]);
-    let p3 = f64::mul_add(c[7], s, c[6]);
-    let p4 = f64::mul_add(c[9], s, c[8]);
-    let p5 = f64::mul_add(c[11], s, c[10]);
-    let q0 = f64::mul_add(p1, s2, p0);
-    let q1 = f64::mul_add(p3, s2, p2);
-    let q2 = f64::mul_add(p5, s2, p4);
-    // q0 + s4*(q1 + s4*q2): same depth as Estrin's s8 term, one multiply less.
-    let qs = f64::mul_add(f64::mul_add(q2, s4, q1), s4, q0);
+    let qs = if LOG2_QUARTER_STEPS {
+        let c = LOG2_Q_F64_QUARTER;
+        let p0 = f64::mul_add(c[1], s, c[0]);
+        let p1 = f64::mul_add(c[3], s, c[2]);
+        let p2 = f64::mul_add(c[5], s, c[4]);
+        // p0 + s2*(p1 + s2*(p2 + s2*c6)): no s4, which would be used once.
+        // Estrin's s4 cut latency 3% but cost 15% throughput.
+        let r = f64::mul_add(c[6], s2, p2);
+        f64::mul_add(f64::mul_add(r, s2, p1), s2, p0)
+    } else {
+        let c = LOG2_Q_F64;
+        let s4 = s2 * s2;
+        let p0 = f64::mul_add(c[1], s, c[0]);
+        let p1 = f64::mul_add(c[3], s, c[2]);
+        let p2 = f64::mul_add(c[5], s, c[4]);
+        let p3 = f64::mul_add(c[7], s, c[6]);
+        let p4 = f64::mul_add(c[9], s, c[8]);
+        let p5 = f64::mul_add(c[11], s, c[10]);
+        let q0 = f64::mul_add(p1, s2, p0);
+        let q1 = f64::mul_add(p3, s2, p2);
+        let q2 = f64::mul_add(p5, s2, p4);
+        // q0 + s4*(q1 + s4*q2): same depth as Estrin's s8 term, one multiply less.
+        f64::mul_add(f64::mul_add(q2, s4, q1), s4, q0)
+    };
     // k joins the linear term, off the polynomial's critical path, which then
     // ends in a single fma instead of a multiply, an fma and an add.
     let t = f64::mul_add(s, std::f64::consts::LOG2_E, k);

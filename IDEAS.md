@@ -177,6 +177,12 @@ them, measured on the i5-1145G7:
    predicted. `u32` tables are the only gather shape allowed.
 5. **Keep f64 paths branch-free.** Scalar f64 costs about 15x the packed form (`powf`, measured both ways).
    Use selects, and split `_checked`/`_unchecked` versions rather than branching per lane.
+6. **On AVX-512, f32 compares and blends are nearly free next to f64 math.** f64 zmm arithmetic runs on port 0
+   only, while compares, `kshiftrw` and blends go to port 5. `powf`'s quarter-octave log step spent 3 compares
+   and 9 blends to drop 5 f64 fmas and got 20% faster. On AVX2 it lost: blends share the FMA ports, and f32
+   masks need widening before f64 blends. Gate such changes on `avx512f`. Worth trying on any future f64
+   polynomial over a wide reduced range. `exp2_f64_to_f32`'s half-step version looks like a wash on paper, not measured (one fma
+   saved, one multiply by `sqrt2` added).
 
 Don't retry `cbrt_accurate` in f64: its error-free block is 9% of the region and it's already correctly
 rounded.

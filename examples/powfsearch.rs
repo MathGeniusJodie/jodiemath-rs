@@ -8,7 +8,9 @@
 // |y*log2(x)| pinned just inside the largest exponent with a finite
 // result, and x inside the one octave where log2's own relative error is
 // undiluted by the integer exponent (m in [2^-0.5, 2^0.5), i.e. k == 0;
-// outside it |log2(x)| >= 0.5 divides the same absolute error down).
+// outside it |log2(x)| >= 0.5 divides the same absolute error down;
+// on AVX-512, log2_f64's quarter steps narrow that to [2^-1/8, 2^1/8),
+// still inside the sweep).
 // Random (x, y) pairs hit that corner with vanishing probability -- the
 // standard fuzz reports powf at 2 ulp where the real worst case
 // is twice that -- so this picks y from x instead of drawing it, which

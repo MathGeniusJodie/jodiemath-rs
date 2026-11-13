@@ -268,6 +268,29 @@ wrapper also counts the shell's startup, 0.14 cycles per element at 10M elements
 ### powf: trim f64 glue around the two polynomials
 **Shipped.** On the i5-1145G7 only port 0 runs 512-bit FP arithmetic, and `powf` kept it busy 89 of ~100 cycles per 16 elements, so each f64 op removed is worth about a cycle per 8 lanes. Four changes: zero/inf/NaN patch the f32 exponent `k` before widening (one 16-lane select each, instead of two 8-lane selects plus widening `x*x` separately; the bit split gives every pattern a finite mantissa, so `k` passes straight through); `p*2^n` becomes an integer add of `nm << 52` into `p`'s exponent field; `k` joins the linear term's fma so the log ends in one fma rather than a multiply, an fma and an add; and both polynomials fold their single-use top power (`s8`, `f2*f2`). The first two are bit-identical apart from NaN sign/payload under vectorization. The last two changed 4 of 200M A/B samples (1 better, 3 worse), with max still 1 and powfsearch unchanged. Measured in core cycles (`perf stat`, so not affected by throttling), throughput went from 6.38→5.74 cycles/element with per-element `y` and 6.13→5.62 with a scalar `y`; `powf_pos` went 5.59→5.14 / 5.45→5.08 and `powf_unchecked` 5.39→4.90 / 5.26→4.55. Serial latency fell about 5% (powf 122.5→116.7 cycles). mca throughput was 6.286→5.106. Note that the two `y` shapes disagree. With a scalar `y`, port 0 sat ~16% idle, so that loop is limited by latency and the scheduler, and only gained once the folds shortened the chains. Of the folds measured alone, the log fold gave the best per-element-`y` `powf` (5.34) but was worse on every scalar-`y` row; keeping both was best summed over the six rows. Rejected: forming `s = m - 1` in f32 before widening (exact by Sterbenz) cut BlockRT by 1 but raised mca `powf` cycles 3.5%.
 
+### powf: quarter-octave log reduction on AVX-512 (port 5 pays for port 0)
+**Shipped (AVX-512 only).** After the glue trim, f64 arithmetic still saturated port 0 while compares and blends,
+which run on port 5, had about 30 uops of slack per 16 elements. `log2_f64` now splits the octave at `2^-1/8` and
+picks one of four steps `c = 2^(-j/4)` by three f32 compares on `m`: `s = fma(m, c, -1)`, and `j/4` is added to
+`k` in f32 (exact). `s` shrinks from `[-0.29, 0.41]` to `[-0.083, 0.091]`, so the Q polynomial drops from 12 to 7
+coefficients at rel err 2^-35.9 (was 2^-34.8): 10 fewer zmm fmas, for 3 compares, 3 `kshiftrw`, 9 blends and one
+f32 add. The step containing `m = 1` keeps `c = 1`, which keeps the relative accuracy near `x = 1`. Elsewhere
+`|log2(m)| >= 1/8`, so the f64 rounding of `c` (~2^-54) doesn't matter. `perf stat` cycles per element, min of 5,
+per-element `y` / scalar `y`: `powf` 5.73→4.58 / 5.65→4.46 (−20 / −21%), `powf_pos` 5.17→4.32 / 5.14→4.28,
+`powf_unchecked` 4.95→4.19 / 4.58→4.15. Serial latency 117.0→120.6 cycles (+3%): the compare-and-blend chain now
+sits in front of `s`. mca BlockRT 68→57. Accuracy: 40M A/B samples, 2169 differ (1115 better, 1054 worse), max
+still 1; powfsearch max 1 in every band, and every per-band average improved (e.g. 0.0057→0.0024 at
+`|y log2 x| = 64`).
+Rejected along the way: Estrin with `s4` instead of the folded `s2` chain got back the latency (117.3) but cost
+15% throughput. A depth-2 select tree with `koff + j` added in parallel was 2–4% slower and gained no latency.
+Comparing `m` after widening to f64 (native 64-bit masks) was 4–6% slower on AVX-512 and worse on AVX2. 2 steps
+(`c = 2^-1/2`, 9 coefficients) gave only 3–7% on AVX-512. 6 or 8 steps would save one or two more coefficients for
+about 16 more port-5 uops.
+**AVX2 (`x86-64-v3`) is gated out** by `LOG2_QUARTER_STEPS`: 4 steps were +8% `powf` and +18% `powf_unchecked`
+there (but −17% `powf_pos`: LLVM's AVX2 codegen of this region swings with register pressure). 2 steps were still
+0–10% slower. AVX2 blends share the FMA ports, and every f32 compare mask needs a `vpmovsxdq` before an f64
+`vblendvpd`. The AVX2 path is bit-identical and asm-identical to before. NEON is untested and also gated out.
+
 ### remainder_wide: two exceptions to a claimed bitwise equivalence
 **Finding.** Compared with historical `remainder_checked`, `remainder_wide` differed by up to about 4 ulp on 2798/29M extreme-magnitude denormal-rescale cases, and flipped sign at 3/292M exact half-integer ties because an intermediate `.round()` corrected the tie twice. Neither exception was changed; they were documented and excluded from the equivalence test's domain. The tiers were not interchangeable: 8.186 versus 1.544 cycles/element and 142 versus 47 instructions for wide versus checked, reflecting wide's large-ratio contract.
 
