@@ -562,17 +562,69 @@ fn parity(q: f32) -> f32 {
 const PI_UNIT: f32 = std::f32::consts::PI * (1.0 / 2147483648.0);
 const PI_UNIT_LO: f32 = -8.742278e-8 * (1.0 / 2147483648.0);
 
-/// Payne-Hanek reduction of `|x|` modulo `2*pi`, in 32-bit lanes only.
+/// Whether `u32 as f32` is one instruction for vectors. x86 before AVX-512
+/// emulates it in about five, which made `sin_wide` 6% slower on AVX2.
+const UNSIGNED_CVT: bool =
+    cfg!(target_feature = "avx512f") || !cfg!(any(target_arch = "x86", target_arch = "x86_64"));
+/// `reduce_pi_wide`'s `n1` and `n2` scale: unsigned conversion lets it keep
+/// both chunks in their place in the window word instead of shifting them down.
+const N1_SHIFT: u32 = if UNSIGNED_CVT { 8 } else { 0 };
+
+/// Output of [`reduce_pi_wide`]:
+/// `|x|/pi + GRID/2^32 = (hi_part(h) + lo / SIGMA) * 2^-31 + tail/pi (mod 2)`.
 ///
-/// `|x|/pi + GRID/2^32 = (h - 2^30 - 64 + rem) * 2^-31 + tail/pi (mod 2)`:
-/// `h` is exact fixed point whose wraparound is the mod 2, `|rem| <= 1`,
-/// `tail` is tiny and already in radians. `GRID = 0` is the sin grid, `2^30`
-/// (a quarter period) the cos grid. `off` flags the lanes this does not
+/// `h` is exact fixed point whose wraparound is the mod 2. `lo / SIGMA` is
+/// the rest of `h` (`(h & 0x7f) - 64`) plus the fraction below it, rounded
+/// once, so `|lo / SIGMA| <= 65` and it is exact exactly when it cancels.
+/// `tail` is tiny and already in radians. `off` flags the lanes this does not
 /// cover: `|x| < 1`, inf and NaN.
+///
+/// `lo` carries a power-of-two scale `SIGMA` that depends on `GRID` (see
+/// `KB_EXP`); the type parameter keeps a word from one grid away from
+/// another grid's constants.
+struct WideReduction<const GRID: u32> {
+    h: u32,
+    lo: f32,
+    tail: f32,
+    off: bool,
+}
+
+impl<const GRID: u32> WideReduction<GRID> {
+    /// Biased exponent of `reduce_pi_wide`'s rounded word `kb`. Doubling
+    /// `kb`'s bits adds its exponent field times `2^24` to `h`, so choosing it
+    /// as `(GRID + 2^30) >> 24` adds the grid and the centring offset for
+    /// free. `kb` must sit in `[2^24, 2^25) * SIGMA` (ulp `2 * SIGMA`), which
+    /// then fixes `SIGMA = 2^(KB_EXP - 151)`.
+    const KB_EXP: u32 = {
+        assert!(GRID % (1 << 24) == 0, "GRID must be a multiple of 2^24");
+        let e = GRID.wrapping_add(1 << 30) >> 24;
+        // Keeps lo's resolution, SIGMA * 2^-24, a normal float.
+        assert!(e >= 49 && e <= 254);
+        e
+    };
+    const SIGMA: f32 = f32::from_bits((Self::KB_EXP - 24) << 23);
+
+    /// `pi * (hi + lo / SIGMA) * 2^-31 + tail`, rounded once at the end.
+    #[inline(always)]
+    fn angle(&self, hi: i32) -> f32 {
+        let f = hi as f32;
+        let lo_pi = const { PI_UNIT / Self::SIGMA };
+        let d = fma(self.lo, lo_pi, fma(f, PI_UNIT_LO, self.tail));
+        fma(f, PI_UNIT, d)
+    }
+
+    /// `pi` times the signed distance from the reduction to the nearest
+    /// integer, and that integer's parity as a sign mask.
+    #[inline(always)]
+    fn reduced_angle(&self) -> (f32, u32) {
+        (self.angle(hi_part(self.h)), self.h & SIGN_MASK)
+    }
+}
+
+/// Payne-Hanek reduction of `|x|` modulo `2*pi`, in 32-bit lanes only.
+/// `GRID = 0` is the sin grid, `2^30` (a quarter period) the cos grid.
 #[inline(always)]
-fn reduce_pi_wide<const GRID: u32>(b: u32) -> (u32, f32, f32, bool) {
-    // ulp 2 on [2^24, 2^25): m*g1 < 2^24 always rounds inside one binade.
-    const M: f32 = 16777216.0;
+fn reduce_pi_wide<const GRID: u32>(b: u32) -> WideReduction<GRID> {
     const K: [u32; 7] = pitable::WORDS;
     // The 96 bits of beta(e) = (2^(e-150)/pi) mod 2 that matter start at bit
     // t = e - CUT of K: words q..q+3 (q = t >> 5 <= 3) funnel-shifted by
@@ -581,8 +633,13 @@ fn reduce_pi_wide<const GRID: u32>(b: u32) -> (u32, f32, f32, bool) {
     // without them), which cost 3/4 of the old table version's time. Plain
     // `if`s get folded back into a lookup table, hence select_unpredictable.
     // Only bits 0..6 of t are read, so the sign bit above e is harmless.
-    let t = (b >> 23).wrapping_sub(pitable::CUT);
-    let (b0, b1) = (t & 32 != 0, t & 64 != 0);
+    // The window bits are tested in place at bit 23 + k of u rather than on
+    // t: on AVX-512 the shift runs on port 0 only, which the rest of the
+    // reduction saturates, and it would sit at the head of the critical path
+    // (sin_wide 10% slower). Off that path, the shift only feeds the funnels.
+    let u = b.wrapping_sub(pitable::CUT << 23);
+    let t = u >> 23;
+    let (b0, b1) = (u & (32 << 23) != 0, u & (64 << 23) != 0);
     let sel = core::hint::select_unpredictable::<u32>;
     // Bit 6 first: that level needs 5 selects, bit 5's then 4 (10 the other way).
     let v = |i: usize| sel(b1, K[i + 2], K[i]);
@@ -592,48 +649,78 @@ fn reduce_pi_wide<const GRID: u32>(b: u32) -> (u32, f32, f32, bool) {
     let (w0, w1) = (sel(b0, v1, v0), sel(b0, v2, v1));
     let (w2, w3) = (sel(b0, v3, v2), sel(b0, v4, v3));
     let (x0, x1, x2) = (funnel(w0, w1), funnel(w1, w2), funnel(w2, w3));
-    // x0 = floor(beta * 2^31) mod 2^32; next 24 bits exact in n1, 24 more in n2.
-    let n1 = (x1 >> 8) as f32;
-    let n2 = (((x1 << 16) & 0x00ff_0000) | (x2 >> 16)) as f32;
-    let mf = f32::from_bits((b & 0x007f_ffff) | 0x3f00_0000); // m * 2^-24
-    let m = (b & 0x007f_ffff) | 0x0080_0000;
-    let kb = fma(mf, n1, M);
-    let rem = fma(mf, n1, M - kb);
-    let tail = n2 * (mf * (PI_UNIT * (1.0 / 16777216.0)));
-    let h = m
-        .wrapping_mul(x0)
-        .wrapping_add(
-            GRID.wrapping_add((1 << 30) + 64)
-                .wrapping_sub(M.to_bits() << 1),
+    // x0 = floor(beta * 2^31) mod 2^32; next 24 bits exact in n1, 24 more in
+    // n2. Both carry a scale 2^N1_SHIFT that mf undoes exactly, so the result
+    // does not depend on it.
+    let (n1, n2) = if UNSIGNED_CVT {
+        // Masking instead of shifting keeps n1 off port 0 on AVX-512. n2
+        // could skip its mask and keep 8 more bits, rounded: 1% faster, but
+        // it moves 30 hard cases by an ulp either way, cos(FRAC_PI_2) to 1.
+        (
+            (x1 & !0xff) as f32,
+            (((x1 << 24) | (x2 >> 8)) & !0xff) as f32,
         )
-        .wrapping_add(kb.to_bits() << 1);
-    // t lands in [0, 128) exactly for the windowed exponents, for either sign
-    // (the sign bit adds 256).
-    (h, rem, tail, t & 128 != 0)
+    } else {
+        // Both fit in 24 bits, so signed conversion is exact.
+        (
+            (x1 >> 8) as f32,
+            (((x1 << 16) & 0x00ff_0000) | (x2 >> 16)) as f32,
+        )
+    };
+    // Everything below is in units of 2^-31 half-turns, scaled by SIGMA so
+    // that kb's exponent field is the offset h needs (see KB_EXP).
+    let e = WideReduction::<GRID>::KB_EXP;
+    // m * 2^-24 * SIGMA / 2^N1_SHIFT
+    let mf = f32::from_bits((b & 0x007f_ffff) | ((e - 25 - N1_SHIFT) << 23));
+    let m = (b & 0x007f_ffff) | 0x0080_0000;
+    // p = mf * n1 / SIGMA < n1 / 2^N1_SHIFT <= N1_MAX, so kb / SIGMA =
+    // p + 2^24 + 64 rounded to even stays inside [2^24, 2^25). Doubling kb's
+    // bits then adds GRID + 2^30 (its exponent field) and 64 + round(p) (its
+    // mantissa field) to h, where round(p) is p rounded to an even integer.
+    let kb = fma(mf, n1, f32::from_bits((e << 23) | 32)); // + (2^24 + 64) * SIGMA
+    let h = m.wrapping_mul(x0).wrapping_add(kb.to_bits() << 1);
+    // lo = (h & 0x7f) - 64 + p - round(p), rounded once: l = 2^23 + (h & 0x7f)
+    // and kb - 2^23 are exact, and so is their difference, an integer of
+    // magnitude <= 2^24 because round(p) <= 2^24 - 64.
+    let l = f32::from_bits((h & 0x7f) | ((e - 1) << 23));
+    let lo = fma(mf, n1, l - (kb - f32::from_bits((e - 1) << 23)));
+    // n2 sits 2^24 below n1 in the window, at the same scale.
+    let tail_unit = const { PI_UNIT * (1.0 / 16777216.0) / WideReduction::<GRID>::SIGMA };
+    let tail = n2 * (mf * tail_unit);
+    WideReduction {
+        h,
+        lo,
+        tail,
+        // t lands in [0, 128) exactly for the windowed exponents, for either
+        // sign (the sign bit adds 256).
+        off: u & (128 << 23) != 0,
+    }
 }
 
-/// `pi` times the signed distance from a reduction word to the nearest
-/// integer, and that integer's parity as a sign mask.
-#[inline(always)]
-fn reduced_angle(h: u32, rem: f32, tail: f32) -> (f32, u32) {
-    (angle(hi_part(h), h, rem, tail), h & SIGN_MASK)
-}
+// The 24-bit chunk n1 of every window reduce_pi_wide reads (bits 32..56
+// after its start) is at most N1_MAX = 2^24 - 65, which its kb/lo exactness
+// argument needs. The largest is 0xfe13ab.
+const N1_MAX: u32 = (1 << 24) - 65;
+const _: () = {
+    let k = pitable::WORDS;
+    let mut max = 0;
+    let mut t = 0;
+    while t < 128 {
+        let (q, s) = (t >> 5, t & 31);
+        let x1 = (k[q + 1] << s) | ((k[q + 2] >> 1) >> (31 - s));
+        if x1 >> 8 > max {
+            max = x1 >> 8;
+        }
+        t += 1;
+    }
+    assert!(max <= N1_MAX);
+};
 
 /// The centred part of a reduction word that is a multiple of 128, so its
 /// conversion to f32 is exact.
 #[inline(always)]
 fn hi_part(h: u32) -> i32 {
     (h & 0x7fff_ff80) as i32 - (1 << 30)
-}
-
-/// `pi * (hi + lo + rem) * 2^-31 + tail`, where `lo` is the rest of `h`,
-/// rounded once. `lo + rem` is exact exactly when it cancels.
-#[inline(always)]
-fn angle(hi: i32, h: u32, rem: f32, tail: f32) -> f32 {
-    let lo = (h & 0x7f) as i32 - 64;
-    let f = hi as f32;
-    let d = fma(lo as f32 + rem, PI_UNIT, fma(f, PI_UNIT_LO, tail));
-    fma(f, PI_UNIT, d)
 }
 
 /// `clamp(-1, 1)` that keeps NaN.
@@ -651,11 +738,11 @@ fn clamp_unit(s: f32) -> f32 {
 #[inline(always)]
 pub fn sin_wide(x: f32) -> f32 {
     let b = x.to_bits();
-    let (h, rem, tail, off) = reduce_pi_wide::<0>(b);
-    let (r, parity) = reduced_angle(h, rem, tail);
+    let red = reduce_pi_wide::<0>(b);
+    let (r, parity) = red.reduced_angle();
     let r = f32::from_bits(r.to_bits() ^ parity ^ (b & SIGN_MASK));
     // fma(x, 0.0, x) is x, or NaN for inf.
-    let r = if off { fma(x, 0.0, x) } else { r };
+    let r = if red.off { fma(x, 0.0, x) } else { r };
     clamp_unit(sinf_poly(r))
 }
 
@@ -663,12 +750,12 @@ pub fn sin_wide(x: f32) -> f32 {
 #[inline(always)]
 pub fn cos_wide(x: f32) -> f32 {
     let b = x.to_bits();
-    let (h, rem, tail, off) = reduce_pi_wide::<{ 1 << 30 }>(b);
-    let (r, parity) = reduced_angle(h, rem, tail);
+    let red = reduce_pi_wide::<{ 1 << 30 }>(b);
+    let (r, parity) = red.reduced_angle();
     let c = clamp_unit(sinf_poly(f32::from_bits(r.to_bits() ^ parity)));
     // Near 1 the odd poly at pi/2 - |x| is noisy by half an ulp; 1 + y*C(y)
     // is not. fma(x, 0.0, x) is x, or NaN for inf.
-    if off {
+    if red.off {
         cos_unit(fma(x, 0.0, x))
     } else {
         c
@@ -718,7 +805,8 @@ fn sincos_unit(r: f32) -> (f32, f32) {
 #[inline(always)]
 pub fn tan_wide(x: f32) -> f32 {
     let b = x.to_bits();
-    let (h, rem, tail, off) = reduce_pi_wide::<0>(b);
+    let red = reduce_pi_wide::<0>(b);
+    let (h, off) = (red.h, red.off);
     // Beyond a quarter turn, reduce onto the cos grid instead and use
     // tan(t) = -cos(t - pi/2) / sin(t - pi/2): |r| stays within pi/4.
     // Off the window |x| < 1 already, and r = x.
@@ -730,7 +818,7 @@ pub fn tan_wide(x: f32) -> f32 {
         hi_part(h) as u32,
         hi_part(h.wrapping_add(1 << 30)) as u32,
     );
-    let r = angle(hi as i32, h, rem, tail);
+    let r = red.angle(hi as i32);
     let r = f32::from_bits(r.to_bits() ^ (b & SIGN_MASK) ^ sel(near, 0, SIGN_MASK));
     let r = if off { fma(x, 0.0, x) } else { r };
     let (s, c) = sincos_unit(r);

@@ -201,6 +201,20 @@ Two rules that come up again and again:
 ### Wide-trig benchmarks: measure real cycles and avoid constant exponents
 **Finding.** On the i5-1145G7, `mca` priced gathers too cheaply: the gather-free x8 experiment moved Block RThroughput only 38 → 36 while measured `sin_wide` throughput moved 9.69 → 1.56 ns/element. On the Ryzen AI Max+ 395, `reduce_pi_wide` instead filled the FP scheduler (`fp_sch_rsrc_stall` around 65% of cycles); neither Block RThroughput nor port counts predicted the result. The old latency regions also constant-folded the exponent-driven window. `examples/trig_bench.rs` mixes a black-boxed pseudo-random exponent into latency chains; interleaved A/B runs with `tools/ab.sh` and exhaustive `trig_sweep` were used for the final pass.
 
+### Wide-trig benchmarks: 4K aliasing, the SMT sibling and code layout
+**Finding.** On the i5-1145G7, three effects each moved the wide-trig loop more than the changes being measured.
+First, 4K aliasing: with input and output in two heap `Vec`s (16 bytes past a 4 KiB multiple apart), each load partly
+aliases the previous iteration's store, which still waits on a ~67-cycle chain. Output offsets of 4 to 64 floats past
+a 4 KiB multiple cost sin +4–13%, tan +8–12%, cos up to +4%; offsets of 0 or 256 cost nothing. `trig_bench`'s stack
+arrays don't alias, but a bench on two `Vec`s does, and in that regime select-tree changes looked 7–12% better than
+they are. Second, the SMT sibling: browser threads on it raised cycles by up to 7%. Keeping only runs where
+`cpu_clk_unhalted.one_thread_active / cpu_clk_unhalted.ref_xclk >= 0.98` brought median and minimum within 0.5%.
+Third, code layout: LLVM's sin loop lifted into hand assembly ran 4.6% faster with `disp8(%rdx)` constant operands
+than with the same instructions using `disp32(%rip)`, and builds with equal instruction counts moved ±5% depending on
+whether the loop stream detector or the µop cache fed them. Loop alignment (`-align-loops=16/32/64`) moved nothing.
+`llvm-mca` predicted 28 cycles per 16 lanes against 37 measured with aliasing and 30 without. `perf stat` on a shell
+wrapper also counts the shell's startup, 0.14 cycles per element at 10M elements.
+
 ### Worst-case corpus: a fast change detector, not an accuracy oracle
 **Shipped.** `worst_corpus.rs` checks 9,720 blessed output bits (108 unary functions × 90 inputs) in 0.058 s without building f64 reference implementations; full sweeps still establish correctness. A 0.5% shared Padé coefficient perturbation moved 61 outputs, but a one-ulp coefficient perturbation and an `exp10m1` seam move from 0.2 to 0.21 both escaped the corpus. A passing corpus does not prove outputs unchanged: test a new gate with perturbations at several magnitudes, including inputs on both sides of seams rather than only the seam itself.
 
@@ -456,6 +470,134 @@ Rejected after screening. Sinh's worst-point budget had 3.055 ulp from rounding 
 
 ### reduce_pi_wide: three older table-era micro-changes
 **Rejected.** On the i5-1145G7 table-based reducer, a shared `2^-28` scale for all `u32` planes made deep planes contribute `2^29` and `2^58` too much (exhaustive average around `7e8` ulp). Selecting the small-input bypass residual in f32 with an explicit NaN select cut instructions 12% but added 2% sin cycles. Replacing `reduce_pi64`'s two `vrndscale` operations with magic-add rounding made no meaningful difference (±0.7%). These were not rerun against the gather-free reducer.
+
+### reduce_pi_wide: fold the low-word conversion and h's offset into kb
+**Shipped.** Bit-identical over all 2^32 inputs of `sin_wide`, `cos_wide` and `tan_wide`. Two folds. First, the low
+7 bits of `h` used to be masked, offset, converted to float and added to `rem`. Now one `vpternlogd` builds
+`2^23 + (h & 0x7f)` as a float directly, and one subtraction against `kb - 2^23` feeds the existing fma. The
+result has the same single rounding. This needs every window's 24-bit `n1` to be at most `2^24 - 65` (the
+largest is `0xfe13ab`); a const assert checks it. Second, `h`'s constant (grid plus centring offset) is now
+`kb`'s exponent field. The kb/lo path is scaled by a power of two (`2^-87` for sin, `2^-23` for cos), so
+doubling `kb`'s bits adds the constant for free. AVX-512 loop: 67 → 65 instructions per 16 lanes. Interleaved
+`tools/ab.sh 8` throughput: sin 0.768 → 0.733, cos 0.829 → 0.785, tan 1.045 → 1.013 ns/op; latency unchanged.
+AVX2 (`x86-64-v3`): 1.775 → 1.754, 1.843 → 1.807, 2.191 → 2.159.
+
+**Finding.** The AVX-512 loop is µop-bound: llvm-mca's port pressure sums to about 63 vector µops on ports 0 and
+5, which is 31.5 cycles per 16 lanes, and the measured figure is about 31 (at 2.76 GHz). Each µop removed is
+worth about 1.6%. All of its fma/mul/add work is port-0-only on this client chip, but that is 17 µops, so port 0
+is not the limit.
+
+**Rejected in the same pass.** Building `m` and `mf` with two `vpternlogd` instead of a shared AND plus two ORs:
+LLVM shrinks any second mask (`0xffffff` → `0x7fffff`) and shares the AND again. Writing the funnel shift through
+`u64` shifts gave real 64-bit shifts, not `vpshldvd`. `u32::funnel_shl` does let LLVM drop the redundant `t & 31`
+before `vpshldvd` (one µop), but it needs `#![feature(funnel_shifts)]`, and its gain was inside run-to-run noise.
+
+### reduce_pi_wide: keep port 0 off the head of the critical path
+**Shipped.** Bit-identical over all 2^32 inputs of `sin_wide`, `cos_wide` and `tan_wide`, on AVX-512 and AVX2. Two
+changes. First, the window bits 5, 6 and 7 of `t` are tested in place, at bits 28 to 30 of `b - (CUT << 23)`, instead of
+after `t = (b >> 23) - CUT`. Same µop count, but on AVX-512 the shift only runs on port 0, and it sat at the head of
+the select tree, so every element's chain waited for the busiest port. Second, where `u32 as f32` is one instruction
+(AVX-512, and every non-x86 target), `n1` and `n2` stay 2^8 up in place: `x1 & !0xff` replaces a port-0 shift with a
+port-5 AND, and `mf` absorbs the scale exactly. x86 without AVX-512 keeps the shifts, because emulated unsigned
+conversion made AVX2 6% slower. i5-1145G7 AVX-512, cycles per element from `perf stat` (min of 7, interleaved):
+sin 2.158 → 1.911 (−11.5%), cos 2.364 → 2.241 (−5.2%), tan 2.976 → 2.631 (−11.6%). Of that, the in-place test alone
+gave −9.9%, −4.0% and −10.7%. AVX2 (`x86-64-v3`): −1.8%, −2.8%, −0.7%. The scalar latency chain did not get slower:
+86.1 → 84.8, 83.2 → 81.1, 99.3 → 98.7 cycles.
+
+**Finding (corrects the one above).** Port 0 *is* the limit, and wall-clock timing hid it. The
+`uops_dispatched.port_0/port_5` counters give 30.5 and 25.0 µops per 16 lanes for sin (35.1 cycles), and 36.5 and 24.0
+for cos (38.5 cycles). On this client chip, zmm shifts, `vpshldvd`/`vpshldd`, int-to-float conversions and both µops
+of `vpmulld` are port-0-only too, not just fma/mul/add. Moving µops to port 5 only pays while the chain gets no
+longer. About 20 of sin's 35 cycles were issue stalls, while both ports also sat partly idle, so the scheduler fills
+with µops waiting on latency. `trig_bench` wall-clock numbers drifted 2–3% between runs on this laptop (turbo), so
+use `perf stat -e cycles:u` for A/B.
+
+**Rejected in the same pass.** Folding the tail into `lo` as one more fma (`lo + m*2^-56*n2`), which drops a port-0
+multiply, made sin 6.7% slower than the in-place test alone: it adds 4 cycles to the critical chain. Computing `l -
+(kb - c)` as an exact integer, `((h & 0x7f) | e << 24) - 2*kb`, and converting it trades two port-0 float ops for one
+conversion. It helped cos (−7.0% vs −6.6%) but cost sin and tan 3–4%: LLVM turns the OR into an add, so the trade
+costs three port-5 ops, and it needs a separate unscaled `m` for `lo`. Not masking `n2` keeps 8 more tail bits,
+rounded, for another ~1% (cos 6.4%). It moved 30 hard near-zero cases by an ulp either way: same exhaustive avg/max,
+but `cos(FRAC_PI_2)` went from exact to 1 ulp. A `wrapping_shl(t) | wrapping_shr(!t)` funnel, meant to drop the
+`& 31` without the nightly feature, is no longer recognized as a funnel, giving four separate shifts.
+
+### reduce_pi_wide: pick the window words with vpermd (explicit SIMD only)
+**Finding.** The select tree (two mask tests, nine blends, three constant reloads) can become `vpsrld 28` plus four
+`vpermd` from 16-entry tables `T_j[i] = K[(i & 3) + j]`. `vpermd` reads only index bits 0 to 3, so `u >> 28` needs no
+mask, and `vpshldvd` reads its count mod 32, so the `& 31` goes too. Bit-identical to `sin_wide` over all 2^32 inputs
+(`examples/wide_simd_proto.rs` has AVX-512 and AVX2 versions). i5-1145G7, no 4K aliasing (see "Wide-trig benchmarks:
+4K aliasing, the SMT sibling and code layout"): AVX2 (`x86-64-v3`) sin 5.43 → 4.15 cycles per element (−23.5%), where
+the tree is 10 `vblendvps` plus 4 mask ops; AVX-512 only 1.890 → 1.875 (−0.8%), because that loop is port-0-bound and
+the tree ran on port 5. Taking the funnel count off port 0 as well (`vpaddd u, u` puts `t` in byte 3, `vpshufb` moves
+it to byte 0) brought hand-patched AVX-512 loops to sin −1.0%, cos −0.1%, tan −6.0%. Scalar source can't reach any of
+this: indexing a const table by `q` still vectorizes to four `vpgatherdd` (29 cycles per element, 13x slower), and
+LLVM never turns the select tree into a permute. Shipping it needs an explicit vector or slice API. Untested on Zen
+and on AVX2-only Intel cores, where `vpermd` and `vblendvps` cost differently.
+
+### reduce_pi_wide: portable rewrites after the port-0 pass
+**Rejected.** All on the i5-1145G7 without 4K aliasing, median of 7 runs with the SMT sibling idle. Building the tail
+float from bits (23 tail bits under exponent 150, with `n1` lowered by one unit to cancel the implicit bit) drops a
+port-0 conversion but puts a subtract on the `n1 → kb` path: sin −0.3%, cos −2.3%, tan +1.4%, and it is not
+bit-identical. Converting `x1` with rounding instead of masking `n1` is wrong: rounding is relative to the leading bit,
+and `x1` is often below 2^31 (errors up to 2.2M ulp). `l + (c - kb)` instead of `l - (kb - c)`, to drop the `-c`
+constant, saves nothing: LLVM still holds `c` twice, as an integer broadcast for `l` and as a float. The AVX2 funnel
+`if r < 32 { lo >> r } else { 0 }`, meant to use `vpsrlvd`'s zero for 32, becomes two more blends (92 → 100
+instructions). Reordering LLVM's loop critical-path-first cost 0.7%, and a reversed legal order 1.9%.
+`-force-vector-interleave=2` gave sin +9.0%, cos −0.3%, tan +5.5%. Outside the reducer, `clamp_unit` as
+`min(|s|, 1)` with the sign or'd back gave cos −3.6% but sin +2.4%; a compare plus a masked sign-copy of 1.0 was
+similar; `vrangeps` returns the non-NaN operand, so NaN and inf inputs come out as ±1.
+
+**Finding.** What-if removals (wrong results, timing only) price sin's loop without aliasing: tail term −12.8%, `lo`
+−8.8%, funnel-count shift −4.9%, clamp −4.0%, integer multiply −1.8%, half the select tree −0.6%. Port-0 work is what
+costs, and port-5 work is nearly free.
+
+### reduce_pi_wide: byte-granular windows and a 64-bit integer product (explicit SIMD only)
+**Finding.** A different reducer, prototyped in AVX-512 intrinsics (not kept), runs AVX-512 sin 20%, cos 19% and tan 5%
+faster than the intrinsics copy of today's (`wide_simd_proto.rs` style, select by `vpermd`), and 23–28%, 19–23% and
+13–15% faster than the shipped autovectorized `sin_wide`/`cos_wide`/`tan_wide` (i5-1145G7, min cycles per element over
+interleaved `perf stat` runs: sin 2.010 → 1.538, cos 2.295 → 1.856, tan 2.722 → 2.377). Exhaustive accuracy is
+unchanged: avg/max ulp 0.12741/2, 0.12754/2, 0.23160/3, with 322, 316 and 566 outputs differing from the shipped
+functions. The idea: write `t = e - 127 = 8c + k`. Because `beta(e + 1) = 2 beta(e) (mod 2)`, `m * beta(e) = M *
+beta(127 + 8c) (mod 2)` for the integer `M = m << k < 2^31`. So the window only needs byte granularity: 16 entries, one
+`vpermd` per word (index from `vpmultishiftqb`, off port 0), and no funnel shifts at all. The price is that the window
+starts `k` bits early. The float cross term of the current design (`kb`/`lo`) covers 24 exact bits, which is then `k`
+bits short at the cancellation, and the worst case (1.10 units of 2^-31 half-turns, at `e = 222`) has `k = 7`. So
+`M * W1` is an exact 64-bit integer product instead (`vpmuludq` on even lanes and on odd lanes moved down by `vpshufd`,
+recombined with masked `vpshufd`). `h = lo32(M*W0) + hi32(M*W1)`, the next 32 bits are `lo32(M*W1)`, and a float tail
+`M * F2` (24 more bits, table pre-scaled by pi) covers the rest. The low part goes to float as one `i32`,
+`(h << 25) | (lo32 >> 7)`, which is `sext7(h) + lo32/2^32` in units of 2^-25. `M` itself is `cvttps2dq` of `m * 2^k`
+built as a float by adding `t & 7` to its exponent, and that float also feeds the tail. Per 16 sin lanes, port 0 falls
+29.1 → 22.1 µops and port 5 20.0 → 19.0, and the loop is 49 instructions instead of 57. At 23 cycles per 16 lanes it
+sits within a cycle of its port-0 floor.
+
+**Finding.** AVX2 (`x86-64-v3`, 8 lanes, two 8-entry `vpermd` and a blend per word) gains only 1% over the `vpermd`
+select prototype: 4.32 → 4.28 cycles per element, both about 20% faster than the autovectorized 5.39. That loop is not
+port-bound: ports 0, 1 and 5 run under 65% busy, stalls are 3% of cycles, and it issues about 2 µops per cycle.
+
+**Rejected in the same pass, by measurement or arithmetic.** Port counters on this chip (zmm): `vpermi2b` is 3 µops,
+one of them on port 0, so 128-entry byte tables (bit-granular windows with no funnel and no arithmetic change) cost
+more than the funnels they replace. `vpermb`, `vpermd`, `vpermi2d`, `vpermt2d`, `vpmultishiftqb` and `vpshufd` are 1
+port-5 µop each. `vpmuludq` is 1 port-0 µop, `vpmulld` 2, and zmm reg-reg moves are eliminated. `vpminud`/`vpminsd`
+are port 0 like `vmaxps`, so an integer clamp frees nothing. Clamping with a compare plus a masked `vpternlogd` moves 2
+port-0 µops off port 0 but adds 3, and was 11% slower. Coarse windows that keep the float cross term were worked out
+but not built. With `k <= 1` (64 windows) the arithmetic still holds: round the cross term to multiples of 4 and add
+`kb << 2`, since `M * X0` is then even. But that takes two `vpermi2d` and a blend per word, 9 µops against D's 3, and
+for larger `k` the float tail's rounding error grows as `2^k` against the 1.10-unit worst case. IFMA (`vpmadd52luq`)
+works on 8 lanes per port-0 µop, which doubles the multiplies. Float-only Payne–Hanek and modular (per-exponent
+`2^e mod 2pi`) reduction need two-product splits on port 0 for every piece. tan gains least because its loop is bound
+by latency (division, two polynomials), not ports. Benchmarks need the inner loop in its own `#[inline(never)]`
+function: inlined under the `passes` loop, LLVM rotated 33–40 zmm registers per iteration for both versions.
+
+**Rejected: the portable half.** The speedup needs the 16-entry lookups as register permutes, and LLVM never emits
+those from scalar Rust. A const, static or local `[u32; 16]` or `[f32; 16]` indexed by `x >> 26 & 15` became four
+`vpgatherdd`/`vgatherdps`, and a byte-granular select tree would cost about 37 blends for the three words. The other
+half, an exact 64-bit integer product in place of the float cross term, is expressible: keep `lib.rs`'s select tree
+and funnels, then `h = m*x0 + hi32(m*x1)`, `lo = ((h << 25) | (lo32(m*x1) >> 7)) as i32 as f32`, and a tail from `x2`
+alone (no `n1`/`n2` masks or `vpshldd`). Written as `let p = m as u64 * x1 as u64` and split, it was 15% slower: LLVM
+lowered the high half as even/odd `vpmuludq` but recomputed the product for the low half through `vpmovzxdq` and
+`vpmovqd`. With the low half as `m.wrapping_mul(x1)` it was a wash (sin 2.056 → 2.053, cos 2.323 → 2.332 cycles per
+element, port 0 29.8 → 29.7 per 16 lanes). The integer `mulhu` and `mullo` cost the same port-0 µops as `kb`, `lo` and
+the `n1`/`n2` conversions they replace.
 
 ### sin: use a coarse magic grid and round the small correction again
 **Shipped.** A multiple-of-four coarse quotient grid followed by a second magic round of its small correction extended the documented domain from `2^22*pi` to `2^24*pi` (5.2707178e7) for one extra add. Throughput barely moved, 1.776→1.778 cycles/element, with unchanged 64-cycle latency; exhaustive scoring of all 2,559,713,206 in-domain f32 patterns gave 0.0457 avg / 2 max ulp. The quotient must remain an exactly representable f32 integer, which makes 2^24 the natural limit for this architecture. A `cvtps2dq` alternative reached the same range but cost 1.906 cycles/element and 75-cycle latency, plus an out-of-range guard. The analogous coarse grid for `cos` was wrong even inside its old domain (0.2806 avg / 2 max to 0.4523 / 205), because its half-integer quotient needs a different correction; `tan` retained its shared reduction with `cos` rather than paying 105→120 instructions for byte-identical results.
