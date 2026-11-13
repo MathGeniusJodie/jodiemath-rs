@@ -2827,20 +2827,30 @@ const LOG2_Q_F64: [f64; 12] = [
     7.781_246_573_228_973e-2,
 ];
 
-/// `log2(x)` in f64, for positive finite `x` (denormals included; callers must
-/// guard zero/negative/inf/nan themselves). The `powf` family's log half.
+/// `log2(x)` in f64, for positive finite `x` (denormals included). The `powf`
+/// family's log half.
+///
+/// With `EDGES`, also `-inf` for `x == 0` and `x * x` (inf, or the NaN) for
+/// inf and NaN. Those ride in `k` while it is still f32: the bit split below
+/// gives every bit pattern a finite `m` (exactly 1 for 0 and inf), so `k`
+/// passes through the final fmas unchanged. Patching `k` costs one 16-lane
+/// select each; patching the f64 result cost two 8-lane ones plus widening
+/// `x * x` separately.
 #[inline(always)]
-fn log2_f64(x: f32) -> f64 {
+#[allow(clippy::neg_cmp_op_on_partial_ord)] // `!(x < inf)` catches NaN too
+fn log2_f64<const EDGES: bool>(x: f32) -> f64 {
     let (xs, koff) = denormal_rescale!(x);
     // Decompose x = 2^k * m with m in [2^-0.5, 2^0.5).
     let e = (xs.to_bits() as i32).wrapping_sub(0x3f3504f3) >> 23;
     let m = f32::from_bits((xs.to_bits() as i32).wrapping_sub(e << 23) as u32);
-    let k = (e as f32 + koff) as f64;
+    let k = e as f32 + koff;
+    let k = if EDGES && x == 0.0 { f32::NEG_INFINITY } else { k };
+    let k = if EDGES && !(x < f32::INFINITY) { x * x } else { k };
+    let k = k as f64;
     let s = (m as f64) - 1.0;
     let c = LOG2_Q_F64;
     let s2 = s * s;
     let s4 = s2 * s2;
-    let s8 = s4 * s4;
     let p0 = f64::mul_add(c[1], s, c[0]);
     let p1 = f64::mul_add(c[3], s, c[2]);
     let p2 = f64::mul_add(c[5], s, c[4]);
@@ -2850,11 +2860,12 @@ fn log2_f64(x: f32) -> f64 {
     let q0 = f64::mul_add(p1, s2, p0);
     let q1 = f64::mul_add(p3, s2, p2);
     let q2 = f64::mul_add(p5, s2, p4);
-    let r0 = f64::mul_add(q1, s4, q0);
-    let qs = f64::mul_add(q2, s8, r0);
-    let sq = s2 * qs;
-    let lm = f64::mul_add(s, std::f64::consts::LOG2_E, sq);
-    lm + k
+    // q0 + s4*(q1 + s4*q2): same depth as Estrin's s8 term, one multiply less.
+    let qs = f64::mul_add(f64::mul_add(q2, s4, q1), s4, q0);
+    // k joins the linear term, off the polynomial's critical path, which then
+    // ends in a single fma instead of a multiply, an fma and an add.
+    let t = f64::mul_add(s, std::f64::consts::LOG2_E, k);
+    f64::mul_add(s2, qs, t)
 }
 
 /// `(2^f - 1)/f` over `f` in `[-0.5, 0.5]`.
@@ -2880,25 +2891,22 @@ fn exp2_f64_to_f32(v: f64) -> f32 {
     let l0 = f64::mul_add(c[1], f, c[0]);
     let l1 = f64::mul_add(c[3], f, c[2]);
     let l2 = f64::mul_add(c[5], f, c[4]);
-    let r0 = f64::mul_add(l1, f2, l0);
-    let r1 = f64::mul_add(l2, f2 * f2, r0);
+    // l0 + f2*(l1 + f2*l2): same depth as forming f2*f2, one multiply less.
+    let r1 = f64::mul_add(f64::mul_add(l2, f2, l1), f2, l0);
     let p = f64::mul_add(r1, f, 1.0);
-    let scale = f64::from_bits(nm.to_bits().wrapping_add(1023) << 52);
-    (p * scale) as f32
+    // p * 2^n as an integer add into p's exponent field: nm's low bits are n
+    // in two's complement (the magic's 2^51 sits above the 12 kept here), and
+    // p ~ 2^[-0.5, 0.5] with |n| <= 200 stays a normal f64, so this is exact
+    // and saves the multiply. A NaN p is left alone: every NaN reaching here
+    // is a widened f32 NaN or the default NaN, whose low 29 bits are zero, so
+    // nm's low 12 bits are too.
+    f64::from_bits(p.to_bits().wrapping_add(nm.to_bits() << 52)) as f32
 }
 
 /// `exp2(log2(ax) * y)`, the magnitude half of the whole `powf` family.
 macro_rules! powf_f64_mag {
     ($ax:expr, $y:expr) => {{
-        let ax = $ax;
-        let l = log2_f64(ax);
-        let l = if ax == 0.0 { f64::NEG_INFINITY } else { l };
-        let l = if !(ax < f32::INFINITY) {
-            (ax * ax) as f64
-        } else {
-            l
-        };
-        exp2_f64_to_f32(l * ($y as f64))
+        exp2_f64_to_f32(log2_f64::<true>($ax) * ($y as f64))
     }};
 }
 
@@ -2926,7 +2934,6 @@ macro_rules! powf_sign_combine {
 /// Computes `x^y` (C99 `pow` semantics).
 #[doc(alias = "pow")]
 #[inline(always)]
-#[allow(clippy::neg_cmp_op_on_partial_ord)] // `!(ax < inf)` catches NaN too
 pub fn powf(x: f32, y: f32) -> f32 {
     let ax = x.abs();
     let mag = powf_f64_mag!(ax, y);
@@ -2935,7 +2942,6 @@ pub fn powf(x: f32, y: f32) -> f32 {
 
 /// `powf` for `x > 0` (or `x == +0.0`).
 #[inline(always)]
-#[allow(clippy::neg_cmp_op_on_partial_ord)] // `!(x < inf)` catches NaN too
 pub fn powf_pos(x: f32, y: f32) -> f32 {
     let mag = powf_f64_mag!(x, y);
     let r = if x == 1.0 { 1.0 } else { mag };
@@ -2955,7 +2961,7 @@ pub fn signed_pow(x: f32, y: f32) -> f32 {
 /// `powf` without domain or sign checks.
 #[inline(always)]
 pub fn powf_unchecked(x: f32, y: f32) -> f32 {
-    exp2_f64_to_f32(log2_f64(x) * y as f64)
+    exp2_f64_to_f32(log2_f64::<false>(x) * y as f64)
 }
 
 // Exact constants for (c + 0.055) / 1.055 in sRGB conversion.
