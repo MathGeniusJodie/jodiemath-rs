@@ -291,6 +291,39 @@ there (but −17% `powf_pos`: LLVM's AVX2 codegen of this region swings with reg
 0–10% slower. AVX2 blends share the FMA ports, and every f32 compare mask needs a `vpmovsxdq` before an f64
 `vblendvpd`. The AVX2 path is bit-identical and asm-identical to before. NEON is untested and also gated out.
 
+### powf: f32 end to end again, 16 lanes instead of 8
+**Shipped.** The old double-float chain lost to f64 because it kept a normalized pair everywhere. `powf` needs far
+less: max 1 ulp only takes a log2 good to about `2^-32` relative. The f32 chain that replaced
+`log2_f64`/`exp2_f64_to_f32`:
+- **Exact reduction.** `c` in sixteenths keeps `r = m*c - 1` exact in one fma while `|r| < 1/8`. Steps
+  `{16,14,12,10,9}/16`, chosen so that `|r|` is small where `|log2 x|` is. `-log2(c)` is split so `k + hi` is exact.
+- **`r - r^2/2` exactly** in 4 ops (`t = -r/2`, `hi = fma(t,r,r)`, `fma(t,r,r-hi)`). Only the `r^3` tail, at most
+  `2^-9` of the result, is plain f32. `k + hi*log2(e)` is a fused quick-two-sum, no separate two-product.
+- **No renormalization.** The tail stays in `lo`, too big to ignore when rounding to `n`, so `n` comes from a third
+  word `approx = hi + lo` computed beside the pair. Rounding `n` from `hi` alone put `f` up to 0.83 and cost 308 ulp.
+- **Denormal and overflow results** by an integer add of `n - floor(n/2)` and a multiply by `2^floor(n/2)`.
+
+`perf stat` cycles per element, i5-1145G7, per-element `y` / scalar `y`: `powf` 4.86→3.98 / 4.57→3.68 (−18 / −20%),
+`powf_pos` 4.53→3.52 / 4.43→3.46 (−22%), `powf_unchecked` 4.39→3.38 / 4.33→3.33 (−23%). Latency 111.6→115.5,
+112.5→111.4, 108.6→110.9. AVX2 (`x86-64-v3`, 16 lanes) −10 to −17%, so nothing is gated any more.
+**Slower without `-force-vector-width=16`:** on AVX-512 LLVM then picks 8 lanes, where f64 fills a zmm and f32 only
+half of one: `powf` 6.12→7.02, `powf_unchecked` 4.68→5.67 (+11 to +21%).
+Accuracy: max still 1 (worst 1.365 ulp before counting, 0 of 11.2e9 adversarial pairs at 2), but fewer results are
+correctly rounded: quick avg `powf` 0.0007→0.0033, `powf_pos` 0.0015→0.0065; 0.014→0.076 on ordinary
+`|y*log2 x| < 120` inputs.
+**Rejected for reaching 2 ulp,** each rare enough that a 1.5e9 sweep missed some of them (of 11.2e9): 4 steps
+`{16,14,11,9}` (3 pairs, 3-6% faster), 5 steps with a 5-coefficient tail (1 pair), and `f = fma(lo,y, fma(hi,y,-n))`
+with no exact product (2 pairs, 1-2% faster).
+**Rejected for speed:** half- and quarter-octave exp steps cut avg to 0.053 and 0.034 but cost 5-15%.
+**Traps.** Selecting the two halves of the final scale by sign let LLVM multiply both arms, and the discarded one hit
+denormal assists (20% slower, only for some `y`: check `assists.any`). `x < 0 && x > -inf` became a class test of a
+dozen ops; one unsigned compare on the bits replaced it. Looping over the step table by reference merged its integer
+compares into range tests (+10 uops). Port 0 is no longer the limit (47 of 65 cycles): the scheduler is, so shorter
+chains paid as much as fewer uops. Also fixed: `powf(-2, -0.99999994)` was `-0.5`, not NaN, since the parity's
+`floor` made its fma round to exactly 1.
+**Search targets.** `powfsearch` only used near-integer `y*log2(x)`, where `f` is ~0 and the exp half adds no error.
+It now includes ones near half-integers, where avg is up to 0.19.
+
 ### remainder_wide: two exceptions to a claimed bitwise equivalence
 **Finding.** Compared with historical `remainder_checked`, `remainder_wide` differed by up to about 4 ulp on 2798/29M extreme-magnitude denormal-rescale cases, and flipped sign at 3/292M exact half-integer ties because an intermediate `.round()` corrected the tie twice. Neither exception was changed; they were documented and excluded from the equivalence test's domain. The tiers were not interchangeable: 8.186 versus 1.544 cycles/element and 142 versus 47 instructions for wide versus checked, reflecting wide's large-ratio contract.
 

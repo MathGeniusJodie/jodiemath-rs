@@ -9,8 +9,9 @@
 // result, and x inside the one octave where log2's own relative error is
 // undiluted by the integer exponent (m in [2^-0.5, 2^0.5), i.e. k == 0;
 // outside it |log2(x)| >= 0.5 divides the same absolute error down;
-// on AVX-512, log2_f64's quarter steps narrow that to [2^-1/8, 2^1/8),
-// still inside the sweep).
+// log2_parts' c == 1 step narrows that to [16/17, 16/15), still inside the
+// sweep). The exp half adds most of its error at |f| near 0.5, so some targets
+// sit just off half-integers: at integer ones f is ~0 and it costs nothing.
 // Random (x, y) pairs hit that corner with vanishing probability -- the
 // standard fuzz reports powf at 2 ulp where the real worst case
 // is twice that -- so this picks y from x instead of drawing it, which
@@ -86,7 +87,7 @@ fn main() {
     // really is the worst case rather than assuming it
     let (alllo, allhi) = (0x0080_0000u32, 0x7f80_0000u32);
     let mut worst = [0u64; 2];
-    for target in [127.9f64, 64.0, -64.0, -125.9] {
+    for target in [127.9f64, 126.501, 64.0, 64.55, -64.0, -64.6, -120.499, -125.9] {
         for (i, (name, f)) in [
             ("powf", &powf as &dyn Fn(f32, f32) -> f32),
             ("powf_unchecked", &powf_unchecked),

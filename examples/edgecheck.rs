@@ -2071,6 +2071,10 @@ fn real_main() {
     check("powf(-2,3)", powf(-2.0, 3.0), -8.0);
     check("powf(-2,2)", powf(-2.0, 2.0), 4.0);
     check("powf(-2,3.5)", powf(-2.0, 3.5), f32::NAN);
+    // The parity of y = -1 + 2^-24 used to round to odd: -0.5 here.
+    let above_neg_one = (-1.0f32).next_up();
+    check("powf(-2,-0.99999994)", powf(-2.0, above_neg_one), f32::NAN);
+    check("powf(-0,-0.99999994)", powf(-0.0, above_neg_one), f32::INFINITY);
     // pow(x, 0) = 1 for *any* x, even 0, negative, or NaN -- a dedicated
     // IEEE754/C99 special case the log/exp2 formula can't derive on its
     // own (0*inf and NaN*0 both degrade to NaN) -- also used to be wrong.

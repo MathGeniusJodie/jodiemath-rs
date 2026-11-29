@@ -112,9 +112,9 @@ precondition domain. `std` is Rust's std over the same domain, where it has the 
 | `diff_of_products`            |  0.0240 |       1 |       - |       - | 6.49e+07 |                                             -1.3023296e-34 |
 | `cross2`                      |  0.0241 |       1 |       - |       - | 6.49e+07 |                                                 4.53504e24 |
 | `ldexp`                       |  0.0000 |       0 |       - |       - | 2.00e+07 |                                                  x=0e0,n=0 |
-| `powf`                        |  0.0007 |       1 |  0.0000 |       1 | 4.99e+06 |                                              5.9030617e-32 |
-| `powf_pos`                    |  0.0015 |       1 |  0.0000 |       1 | 2.50e+06 |                                               5.122882e-16 |
-| `powf_unchecked (+)`          |  0.0015 |       1 |  0.0000 |       1 | 2.49e+06 |                                                 3.865901e5 |
+| `powf`                        |  0.0033 |       1 |  0.0000 |       1 | 4.99e+06 |                                               3.8115063e28 |
+| `powf_pos`                    |  0.0065 |       1 |  0.0000 |       1 | 2.50e+06 |                                               1.0624464e38 |
+| `powf_unchecked (+)`          |  0.0065 |       1 |  0.0000 |       1 | 2.49e+06 |                                               6.6717234e-6 |
 | `fmod`                        |  0.0000 |       0 |       - |       - | 8.84e+05 |                                                        0e0 |
 | `fmod_unchecked (+)`          |  0.0000 |       0 |       - |       - | 8.83e+05 |                                                        0e0 |
 | `fmod_checked`                |  0.0000 |       0 |       - |       - | 5.34e+06 |                                                        0e0 |
@@ -212,6 +212,9 @@ RUSTFLAGS from .cargo/config.toml: ["-C", "target-cpu=native", "-C", "llvm-args=
 commit b944d37 + uncommitted src changes, 2026-10-19
 ```
 <!-- END generated:machine -->
+
+The `powf` family's rows were re-measured on 2026-11-29 after its f32 rewrite, with the same method, machine
+and toolchain.
 
 Serial latency: dependency chain, output feeds the next input (`examples/quickbench.rs`, min of 7; lower
 is better; `nop` is the chain's own overhead).
@@ -315,10 +318,10 @@ is better; `nop` is the chain's own overhead).
 | `rnorm4`                  |     7.63 |      - |       - |
 | `normalize4`              |    11.36 |      - |       - |
 | `rsqrt`                   |     6.61 |      - |       - |
-| `powf`                    |    28.05 |  17.21 |    0.6x |
+| `powf`                    |    25.98 |  16.84 |    0.6x |
 | `srgb_to_linear`          |    23.45 |      - |       - |
 | `linear_to_srgb`          |    21.74 |      - |       - |
-| `powf_unchecked`          |    25.02 |  17.21 |    0.7x |
+| `powf_unchecked`          |    25.33 |  16.84 |    0.7x |
 | `fmod`                    |     7.96 |      - |       - |
 | `fmod_unchecked`          |     6.61 |      - |       - |
 <!-- END generated:bench-latency -->
@@ -425,10 +428,10 @@ is better).
 | `rnorm4`                  |    0.321 |      - |       - |
 | `normalize4`              |    0.349 |      - |       - |
 | `rsqrt`                   |    0.321 |      - |       - |
-| `powf`                    |    1.434 |  5.818 |    4.1x |
+| `powf`                    |    0.793 |  5.683 |    7.2x |
 | `srgb_to_linear`          |    0.616 |      - |       - |
 | `linear_to_srgb`          |    0.585 |      - |       - |
-| `powf_unchecked`          |    1.235 |  5.818 |    4.7x |
+| `powf_unchecked`          |    0.714 |  5.683 |    8.0x |
 | `fmod`                    |    0.160 |      - |       - |
 | `fmod_unchecked`          |    0.146 |      - |       - |
 <!-- END generated:bench-throughput -->
@@ -547,12 +550,12 @@ cycles/element; `?` = no throughput region (branchy, see `examples/mca_target.rs
 | `diff_of_products`        |         13.00 |                 0.204 |
 | `cross2`                  |         13.00 |                 0.204 |
 | `rsqrt`                   |         28.00 |                 1.381 |
-| `powf`                    |        113.89 |                 6.286 |
-| `powf_pos`                |        109.25 |                 5.798 |
+| `powf`                    |        120.92 |                 4.360 |
+| `powf_pos`                |        101.24 |                 3.732 |
 | `srgb_to_linear`          |        104.30 |                 2.606 |
 | `linear_to_srgb`          |         87.67 |                 2.706 |
-| `signed_pow`              |        112.23 |                 6.045 |
-| `powf_unchecked`          |        106.13 |                 5.541 |
+| `signed_pow`              |        101.14 |                 3.799 |
+| `powf_unchecked`          |        110.00 |                 3.424 |
 | `fmod`                    |         35.13 |                     ? |
 | `fmod_checked`            |         35.17 |                     ? |
 | `fmod_unchecked`          |         28.00 |                 0.643 |
