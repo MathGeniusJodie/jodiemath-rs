@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Rewrite readme.md's generated tables from harness output.
+"""Rewrite readme.md's generated sections from harness output.
 
 usage: tools/readme_tables.py <stats-dir> <readme.md>
 
 <stats-dir> holds the raw output of tools/readme_stats.sh: accuracy.txt
-(`accuracy thorough`), powfsearch.txt, clogsearch.txt, mca.txt and
-quickbench.<round>.txt (min taken per row), plus machine.txt. Each table replaces the text between its
-`<!-- BEGIN generated:NAME -->` / `<!-- END generated:NAME -->` markers.
+(`accuracy thorough`), powfsearch.txt, clogsearch.txt and
+quickbench.<round>.txt (min taken per row), plus machine.txt. Each section
+replaces the text between its `<!-- BEGIN generated:NAME -->` /
+`<!-- END generated:NAME -->` markers.
 """
 import re
 import sys
@@ -30,24 +31,10 @@ def root(name):
     return ALIASES.get(name, name)
 
 
-def std_for(name, std):
-    """The std row a jodie row compares against, or None."""
-    name = name.replace(" (+)", "")
-    head, _, qual = name.partition(" ")
-    r = root(head)
-    candidates = [name, ALIASES.get(head, head)]
-    if qual:
-        candidates.append(f"{r} {qual}")
-    if head.endswith("_checked"):
-        candidates.append(f"{r} (everywhere)")
-    candidates += [r, f"{r} (in-domain)"]
-    return next((std[c] for c in candidates if c in std), None)
-
-
 def table(header, rows):
-    widths = [max(len(str(r[i])) for r in [header] + rows) for i in range(len(header))]
     rows = [[str(c).replace("|", "\\|") for c in r] for r in rows]
     header = [str(c).replace("|", "\\|") for c in header]
+    widths = [max(len(r[i]) for r in [header] + rows) for i in range(len(header))]
     fmt = lambda r: "| " + " | ".join(
         str(c).ljust(w) if i == 0 else str(c).rjust(w) for i, (c, w) in enumerate(zip(r, widths))
     ) + " |"
@@ -55,61 +42,34 @@ def table(header, rows):
     return "\n".join([fmt(header), sep] + [fmt(r) for r in rows])
 
 
-def samples(n):
-    return "2^32" if n == 2**32 else f"{n:.2e}"
-
-
-ULP_ROW = re.compile(
-    r"^(?P<name>.+?)\s+avg ulp\s+(?P<avg>[\d.]+)\s+max ulp\s+(?P<max>\d+)\s+worst (?P<worst>.*?)"
-    r"\s\(\s*(?P<n>\d+) samples"
-)
+ULP_ROW = re.compile(r"^(?P<name>.+?)\s+avg ulp\s+[\d.]+\s+max ulp\s+(?P<max>\d+)\s+worst ")
 ELAPSED = re.compile(r",?\s*\(?\s*[\d.]+s elapsed\)?")
 
 
 def accuracy(stats):
-    lines = (stats / "accuracy.txt").read_text().splitlines()
-    main, bands, other = [], [], []
-    for line in lines[1:]:
+    """The (name, max ulp) rows of whole functions, and the section of everything else."""
+    rows, other = [], []
+    for line in (stats / "accuracy.txt").read_text().splitlines()[1:]:
         m = ULP_ROW.match(line)
         if not m:
             if line.strip() and not line.startswith("total:"):
                 line = re.sub(r"\(\s+", "(", ELAPSED.sub("", line).rstrip())
                 other.append(line + ")" * (line.count("(") - line.count(")")))
-            continue
-        row = (m["name"], float(m["avg"]), int(m["max"]), int(m["n"]), m["worst"].strip().removeprefix("x "))
-        (bands if BAND.search(row[0]) else main).append(row)
-    std = {r[0][4:]: r for r in main if r[0].startswith("std ")}
-    ours = [r for r in main if not r[0].startswith("std ")]
-
-    out = []
-    for name, avg, mx, n, worst in ours:
-        s = std_for(name, std)
-        out.append([
-            f"`{name}`", f"{avg:.4f}", mx,
-            f"{s[1]:.4f}" if s else "-", s[2] if s else "-",
-            samples(n), worst,
-        ])
-    body = table(["function", "avg ulp", "max ulp", "std avg", "std max", "inputs", "worst x"], out)
-    band_body = table(
-        ["row", "avg ulp", "max ulp", "inputs"],
-        [[f"`{r[0]}`", f"{r[1]:.4f}", r[2], samples(r[3])] for r in bands],
-    )
+        elif not m["name"].startswith("std ") and not BAND.search(m["name"]):
+            rows.append((m["name"], int(m["max"])))
 
     powf = [l for l in (stats / "powfsearch.txt").read_text().splitlines() if l.startswith("worst over")]
     clog = [l.strip() for l in (stats / "clogsearch.txt").read_text().splitlines()
             if l.strip().startswith(("worst", "PASS", "FAIL"))]
     other += ["", "powfsearch: " + " ".join(powf)] + ["clogsearch: " + l for l in clog]
-    return {
-        "accuracy": body,
-        "accuracy-bands": band_body,
-        "accuracy-other": "```\n" + "\n".join(other).strip() + "\n```",
-    }
+    return rows, "```\n" + "\n".join(other).strip() + "\n```"
 
 
 BENCH_ROW = re.compile(r"^(?P<name>.+?)\s+(?P<kind>latency|throughput)\s+(?P<ns>[\d.]+) ns/op")
 
 
-def bench(stats):
+def speedups(stats):
+    """{function: {kind: std ns / ours}} of every benched function std has."""
     rows = {}
     for run in sorted(stats.glob("quickbench.*.txt")):
         for line in run.read_text().splitlines():
@@ -119,40 +79,24 @@ def bench(stats):
                 kinds[m["kind"]] = min(kinds.get(m["kind"], float("inf")), float(m["ns"]))
     std = {k[4:]: v for k, v in rows.items() if k.startswith("std ")}
 
-    def paired(name):
-        head = name.split(" ")[0]
-        for c in (name, ALIASES.get(head, head), root(head)):
-            if c in std:
-                return std[c]
-        return None
-
     out = {}
-    for kind, digits in (("latency", 2), ("throughput", 3)):
-        body = []
-        for name, v in rows.items():
-            if name.startswith("std "):
-                continue
-            s = paired(name)
-            ours, theirs = v[kind], s[kind] if s else None
-            body.append([
-                f"`{name}`", f"{ours:.{digits}f}",
-                f"{theirs:.{digits}f}" if theirs is not None else "-",
-                f"{theirs / ours:.1f}x" if theirs is not None and ours > 0 else "-",
-            ])
-        out[f"bench-{kind}"] = table(["function", "jodie ns", "std ns", "speedup"], body)
+    for name, ours in rows.items():
+        if name.startswith("std "):
+            continue
+        theirs = next((std[c] for c in (name, ALIASES.get(name, name), root(name)) if c in std), None)
+        if theirs:
+            out[name] = {kind: theirs[kind] / ours[kind] for kind in ("latency", "throughput")}
     return out
 
 
-MCA_ROW = re.compile(r"^(?P<name>\S+)\s*\|\s*(?P<lat>[\d.?]+)\s*\|\s*(?P<thr>[\d.?]+)\s*$")
-
-
-def mca(stats):
-    body = [
-        [f"`{m['name']}`", m["lat"], m["thr"]]
-        for m in map(MCA_ROW.match, (stats / "mca.txt").read_text().splitlines())
-        if m
-    ]
-    return {"mca": table(["function", "latency (cyc)", "throughput (cyc/elem)"], body)}
+def functions(max_ulps, speedup):
+    body = []
+    for name, max_ulp in max_ulps:
+        # `sin (|x|<2^24*pi)` and `cbrt_fast (+)` are benched under their bare names.
+        s = speedup.get(name.split(" ")[0])
+        body.append([f"`{name}`", max_ulp]
+                    + [f"{s[kind]:.1f}x" if s else "-" for kind in ("latency", "throughput")])
+    return table(["function", "max error (ulp)", "latency speedup", "throughput speedup"], body)
 
 
 def machine(stats):
@@ -161,7 +105,12 @@ def machine(stats):
 
 def main():
     stats, readme = Path(sys.argv[1]), Path(sys.argv[2])
-    sections = {**machine(stats), **accuracy(stats), **bench(stats), **mca(stats)}
+    max_ulps, other = accuracy(stats)
+    sections = {
+        **machine(stats),
+        "functions": functions(max_ulps, speedups(stats)),
+        "accuracy-other": other,
+    }
     text = readme.read_text()
     for name, body in sections.items():
         pat = re.compile(
