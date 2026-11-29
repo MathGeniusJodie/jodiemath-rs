@@ -1901,57 +1901,132 @@ pub fn smootherstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * t * p
 }
 
+/// `(ln(1+s) - s)/s^2` over `s` in `[sqrt(1/2)-1, sqrt(2)-1]`, 0.08 ulp of the
+/// results it is used for.
+const ARCHYP_LOG: [f32; 8] = [
+    -0.5,
+    0.333_340_7,
+    -0.250_009_06,
+    0.199_573_11,
+    -0.165_865_51,
+    0.149_776_9,
+    -0.142_273_58,
+    0.084_904_745,
+];
+
+/// `b + y*b*P(y)`, `P` having the coefficients `c`: `asinh` and `acosh` where
+/// they are too small for a logarithm.
+struct ArchypSmall {
+    y: f32,
+    b: f32,
+    c: [f32; 8],
+}
+
+/// What `asinh` and `acosh` share: `small` if there is one, else `ln(2*(hi + lo))`
+/// for `hi >= lo >= 0`.
+///
+/// The logarithm is also `b + y*b*P(y)`, plus `k*ln(2)`, so the two share the
+/// arithmetic and only select `b`, `y` and the coefficients of `P`. `hi` is
+/// infinite or NaN exactly when `x` is, which is then the result.
+#[inline(always)]
+fn archyp(x: f32, hi: f32, lo: f32, is_small: bool, small: ArchypSmall) -> f32 {
+    const EXPONENT_STEP: f32 = 1.0 / 8_388_608.0; // 2^-23
+
+    // 2*(hi + lo) = 2^k * (1+s), with k kept shifted left by 23: the fmas that
+    // multiply it by ln(2) scale it back for free. s is summed from hi and lo
+    // scaled separately, as the rounding of hi + lo would cost an ulp.
+    let k = ((hi + lo).to_bits() as i32).wrapping_sub(0x3f35_04f3 - (1 << 23)) & !0x007f_ffff;
+    let scaled = |v: f32| f32::from_bits((v.to_bits() as i32).wrapping_sub(k) as u32);
+    let s = fma(scaled(lo), 2.0, fma(scaled(hi), 2.0, -1.0));
+
+    let k = if is_small { 0.0 } else { k as f32 };
+    // Inf and NaN ride in k: the bit split above gives them a finite s.
+    let k = if x < f32::INFINITY { k } else { x };
+
+    let y = if is_small { small.y } else { s };
+    let b = if is_small { small.b } else { s };
+    let c = |i: usize| if is_small { small.c[i] } else { ARCHYP_LOG[i] };
+    let y2 = y * y;
+    let p0 = fma(c(1), y, c(0));
+    let p1 = fma(c(3), y, c(2));
+    let p2 = fma(c(5), y, c(4));
+    let p3 = fma(c(7), y, c(6));
+    let p = fma(fma(fma(p3, y2, p2), y2, p1), y2, p0);
+    let r = fma(y * b, p, fma(k, LN2_LO * EXPONENT_STEP, b));
+    fma(k, LN2_HI * EXPONENT_STEP, r)
+}
+
+/// `(asinh(x) - x)/x^3` in `x^2`, over `|x| < ASINH_SMALL_MAX`, 0.007 ulp of `asinh`.
+const ASINH_SMALL: [f32; 8] = [
+    -0.166_666_58,
+    0.074_995_294,
+    -0.044_551_27,
+    0.029_552_031,
+    -0.018_433_433,
+    0.007_241_03,
+    0.0,
+    0.0,
+];
+
+/// Above `asinh`'s result reaching 0.5, where the rounding of the square root
+/// stays under one ulp of the result.
+const ASINH_SMALL_MAX: f32 = 0.6;
+
 /// Computes the inverse hyperbolic sine `asinh(x)`.
+///
+/// Below `ASINH_SMALL_MAX` an odd polynomial, above it `ln(|x| + sqrt(x^2+1))`.
 #[doc(alias = "asinhf")]
 #[inline(always)]
 pub fn asinh(x: f32) -> f32 {
-    let ax = x.abs();
-    let small = ax < 2048.0;
-    let ax2 = ax * ax;
-    let direct_sq = (ax2 + 1.0).sqrt();
-    // For ax >= 2048, sqrt(ax^2+1) ~= ax + 1/(2*ax) is exact to f32 precision.
-    let inv_ax = 1.0 / ax;
-    let rescaled_sq = fma(0.5, inv_ax, ax);
-    let sq = if small { direct_sq } else { rescaled_sq };
-    let sm1 = if small { ax2 / (sq + 1.0) } else { sq - 1.0 };
-    let d = ax + sm1;
-    let finite_d = d.is_finite();
-    let u = 1.0 + d;
-    let c = d - (u - 1.0);
-    let corr = c / u;
-    let arg = if finite_d { u } else { ax };
-    let koff = if finite_d { 0.0 } else { 1.0 };
-    let shared = ln_normal(arg, koff);
-    let combined = if finite_d { shared + corr } else { shared };
-    let combined = if x.is_finite() { combined } else { ax };
-    mulsign(combined, x)
+    let a = x.abs();
+    // The logarithm's operands are halved so that their sum cannot overflow.
+    // From 4096 on the square root rounds to a, and selecting a keeps its
+    // square finite.
+    let half_a = 0.5 * a;
+    let half_sq = fma(half_a, half_a, 0.25).sqrt();
+    let half_sq = if a < 4096.0 { half_sq } else { half_a };
+    let small = ArchypSmall {
+        // The 2^-30 is far too small to matter, but it keeps y*y and y*b from
+        // underflowing, which is very slow, unless a < 2^-96.
+        y: fma(a, a, 9.313_226e-10),
+        b: a,
+        c: ASINH_SMALL,
+    };
+    archyp(a, half_sq, half_a, a < ASINH_SMALL_MAX, small).copysign(x)
 }
 
+/// `(acosh(1+t) - b)/(b*t)` with `b = sqrt(2t)`, over `1+t < ACOSH_SMALL_MAX`,
+/// 0.014 ulp of `acosh`.
+const ACOSH_SMALL: [f32; 8] = [
+    -0.083_333_2,
+    0.018_744_454,
+    -0.005_509_485,
+    0.001_536_366_8,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+];
+
+/// `acosh`'s result is 0.69 here, big enough that the rounding of the square
+/// root stays under half an ulp of it.
+const ACOSH_SMALL_MAX: f32 = 1.25;
+
 /// Computes the inverse hyperbolic cosine `acosh(x)` for `x >= 1`.
+///
+/// Below `ACOSH_SMALL_MAX` `sqrt(2t)` times a polynomial in `t = x - 1`, above
+/// it `ln(x + sqrt(x^2-1))`.
 #[doc(alias = "acoshf")]
 #[inline(always)]
 pub fn acosh(x: f32) -> f32 {
-    // x*x - 1.0 must be a single FMA to avoid catastrophic cancellation near x=1.
-    let direct = fma(x, x, -1.0).sqrt();
-    // For x >= 2048, sqrt(x^2-1) ~= x - 1/(2*x) is exact to f32 precision.
-    let inv_x = 1.0 / x;
-    let rescaled = fma(-0.5, inv_x, x);
-    let s = if x < 2048.0 { direct } else { rescaled };
-    let d = (x - 1.0) + s;
-    let finite_d = d.is_finite();
-    let u = 1.0 + d;
-    let c = d - (u - 1.0);
-    let corr = c / u;
-    let arg = if finite_d { u } else { x };
-    let koff = if finite_d { 0.0 } else { 1.0 };
-    let shared = ln_normal(arg, koff);
-    let combined = if finite_d { shared + corr } else { shared };
-    let combined = if x.is_finite() { combined } else { x };
-    if x < 1.0 {
-        f32::NAN
-    } else {
-        combined
-    }
+    let is_small = x < ACOSH_SMALL_MAX;
+    let half_x = 0.5 * x;
+    // One square root does for both: sqrt(2t), which is exactly zero at 1 and
+    // NaN below, or sqrt(x^2-1)/2, which from 4096 on rounds to half_x.
+    let square = if is_small { fma(2.0, x, -2.0) } else { fma(half_x, half_x, -0.25) };
+    let root = if x < 4096.0 { square.sqrt() } else { half_x };
+    let small = ArchypSmall { y: x - 1.0, b: root, c: ACOSH_SMALL };
+    archyp(x, half_x, root, is_small, small)
 }
 
 // atanh(x) ~ x * P(x^2) on |x| < 0.25.

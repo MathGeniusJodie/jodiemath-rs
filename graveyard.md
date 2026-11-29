@@ -857,6 +857,35 @@ Shipped for `atand`: the two-word `180/pi` multiplier changed avg/max 0.3682/5 �
 ### asinh and acosh: replace guarded large-input square roots
 **Shipped.** For |x|≥2048, replacing `x*sqrt(1±1/x²)` with `fma(±0.5,1/x,x)` drops a relative next term of at most 7e-15, far below f32 precision. Throughput improved 5.406→4.169 cycles/element for `asinh` (-22.9%) and 4.718→3.569 for `acosh` (-24.4%); latency was effectively flat. Exhaustive accuracy was identical for `asinh` (0.1493 avg / 3 max ulp) and slightly better for `acosh` (avg 0.0597→0.0596, max 4 unchanged). The branch guard, not a new general-purpose sqrt, supplies the accuracy guarantee.
 
+### asinh: no divides, one shared polynomial
+**Shipped.** The old version was already f32 only, but ran three divides and a square root per vector. Now one square
+root and no divide; the 2048 rescale arm of the entries above is gone.
+- **Log arm,** `|x| >= 0.6`: `s = (2^-k*sqrt - 1) + 2^-k*x` from the two terms scaled separately. The rounding of
+  `x + sqrt` then only picks `k`, so it needs no `c/u` correction. Only the rounding of the square root is left, under
+  one ulp once the result is past 0.5, which is what sets the seam.
+- **Small arm:** an odd polynomial. Both arms are `b + y*b*P(y)`, so only `b`, `y` and the 8 coefficients are
+  selected. The blends go to port 5, which was idle, instead of a second polynomial on port 0.
+- Halving before the square root makes overflow impossible. `k` stays shifted left by 23, scaled back by `LN2*2^-23`.
+  Inf and NaN ride in `k`.
+
+i5-1145G7: throughput 0.87-0.91 → 0.395-0.403 ns/op (2.2x), latency 22.2 → 18.1 ns; AVX2 (`x86-64-v3`) 1.28-1.46 →
+0.92-0.95 ns/op. Exhaustive avg/max 0.0340/2 → 0.0069/1. mca throughput 3.316 → 1.794 cycles/element.
+**Rejected:** a 7-coefficient log arm, 5% faster but 0.0095/2.
+**Trap.** With `y = a*a`, `y*y` is subnormal for `|x|` near `2^-35` and denormal assists cost 6.3 ns/op there.
+`fma(a, a, 2^-30)` is free and leaves them only below `2^-96`. The old version had them near `2^-67` and `2^127`, the
+new one no longer does. Below `2^-96` normal inputs are slower than before (0.84 → 2.9-6.4 ns/op).
+
+### acosh: the same, sharing asinh's log arm
+**Shipped.** The log arm and the shared polynomial moved to `archyp`; `asinh` is bit-identical on all 2^32 inputs and
+no slower. Below 1.25, `acosh(1+t) = sqrt(2t)*(1 + t*P(t))`: `t = x-1` is exact, so nothing cancels, and 4
+coefficients give 0.014 ulp. One square root with a selected argument does for both arms, and it is NaN for `x < 1`,
+which replaces the domain check. Such a NaN may now have either sign.
+
+i5-1145G7: throughput 0.72 → 0.40 ns/op (1.8x), latency flat (18.0 → 17.9-18.2); AVX2 1.07-1.12 → 0.82-0.83 ns/op.
+Exhaustive avg/max 0.0031/3 → 0.0030/1. mca throughput 3.038 → 1.855 cycles/element.
+**Rejected:** folding the two square-root arguments into one `fma(half_x, m, sub)` with blended `m` and `sub`: 4%
+faster on AVX-512, but 6% slower on AVX2 and 2% more latency.
+
 ### atanh: use one log1p with a small-input branch
 **Shipped.** A signed-x one-log1p formula lost up to 31,303 ulp near -1 because rounding before the singular log amplified error; using `|x|` avoided that failure but alone worsened avg/max 0.0313/3→0.0352/4. Adding a dedicated `|x|<0.25` polynomial corrected its worst point near x=0.111 and improved avg/max to 0.0037/2 with 25.5% lower throughput cost, at +5.9% latency.
 

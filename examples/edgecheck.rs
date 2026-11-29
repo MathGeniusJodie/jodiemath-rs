@@ -1351,6 +1351,10 @@ fn real_main() {
     check("asinh(1e10)", asinh(1e10), 2.3718998e1);
     check("asinh(1e20)", asinh(1e20), 4.674485e1);
     check("asinh(f32::MAX)", asinh(f32::MAX), 8.9415985e1);
+    check("asinh(inf)", asinh(f32::INFINITY), f32::INFINITY);
+    check("asinh(-inf)", asinh(f32::NEG_INFINITY), f32::NEG_INFINITY);
+    check("asinh(NaN)", asinh(f32::NAN), f32::NAN);
+    check("asinh(-0)", asinh(-0.0), -0.0);
     check("acosh(1)", acosh(1.0), 0.0);
     check("acosh(0.5)", acosh(0.5), f32::NAN);
     // acosh's sign-losing domain bug (see its doc comment) is fixed with an
@@ -1366,6 +1370,10 @@ fn real_main() {
     check("acosh(1e20)", acosh(1e20), 4.674485e1);
     check("acosh(f32::MAX)", acosh(f32::MAX), 8.9415985e1);
     check("acosh(inf)", acosh(f32::INFINITY), f32::INFINITY);
+    check("acosh(-inf)", acosh(f32::NEG_INFINITY), f32::NAN);
+    check("acosh(NaN)", acosh(f32::NAN), f32::NAN);
+    check("acosh(0)", acosh(0.0), f32::NAN);
+    check("acosh(1-ulp)", acosh(1.0 - f32::EPSILON / 2.0), f32::NAN);
     check("atanh(0)", atanh(0.0), 0.0);
     check("atanh(1)", atanh(1.0), f32::INFINITY);
     check("atanh(-1)", atanh(-1.0), f32::NEG_INFINITY);
@@ -2444,6 +2452,10 @@ fn real_main() {
     check_seam("tanh seam", tanh, 0.8);
     check_seam("asin seam", asin, 0.27);
     check_seam("erf seam", erf, 0.28);
+    check_seam("asinh seam", asinh, 0.6);
+    check_seam("asinh sqrt seam", asinh, 4096.0);
+    check_seam("acosh seam", acosh, 1.25);
+    check_seam("acosh sqrt seam", acosh, 4096.0);
     check_seam("atanh seam", atanh, 0.25);
     // logit's band is on |2p-1|, so its seams sit at p = 0.625 and
     // p = 0.375 -- both, since the two arms are not mirror images of

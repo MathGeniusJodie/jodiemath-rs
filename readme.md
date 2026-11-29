@@ -75,8 +75,8 @@ precondition domain. `std` is Rust's std over the same domain, where it has the 
 | `silu`                        |  0.1082 |       4 |       - |       - | 2.24e+09 |                                              -2.6796955e-1 |
 | `silu_checked`                |  0.0453 |       5 |       - |       - | 4.28e+09 |                                               -3.2044985e0 |
 | `softsign`                    |  0.0412 |       1 |       - |       - | 4.28e+09 |                                                4.214685e-8 |
-| `asinh`                       |  0.0340 |       2 |  0.0000 |       1 |     2^32 |                                               3.8987396e-3 |
-| `acosh`                       |  0.0031 |       3 |  0.0000 |       1 |     2^32 |                                                1.0018609e0 |
+| `asinh`                       |  0.0069 |       1 |  0.0000 |       1 |     2^32 |                                                4.429333e-4 |
+| `acosh`                       |  0.0030 |       1 |  0.0000 |       1 |     2^32 |                                                1.0000006e0 |
 | `atanh`                       |  0.0037 |       2 |  0.0369 |  363409 |     2^32 |                                               2.5002798e-1 |
 | `asin`                        |  0.0158 |       2 |  0.0000 |       0 |     2^32 |                                                6.062731e-2 |
 | `asind`                       |  0.0195 |       4 |       - |       - |     2^32 |                                               5.0003934e-1 |
@@ -213,8 +213,8 @@ commit b944d37 + uncommitted src changes, 2026-10-19
 ```
 <!-- END generated:machine -->
 
-The `powf` family's rows were re-measured on 2026-11-29 after its f32 rewrite, with the same method, machine
-and toolchain.
+The rows of the `powf` family, `asinh` and `acosh` were re-measured on 2026-11-29 after their rewrites, with the same
+method, machine and rustc, but `asinh` and `acosh` with llvm-mca 23.1.3.
 
 Serial latency: dependency chain, output feeds the next input (`examples/quickbench.rs`, min of 7; lower
 is better; `nop` is the chain's own overhead).
@@ -279,8 +279,8 @@ is better; `nop` is the chain's own overhead).
 | `sigmoid_fast`            |     7.75 |      - |       - |
 | `sigmoid_grad`            |    17.14 |      - |       - |
 | `logsigmoid`              |    16.94 |      - |       - |
-| `asinh`                   |    21.35 |  20.12 |    0.9x |
-| `acosh`                   |    18.22 |  19.29 |    1.1x |
+| `asinh`                   |    19.30 |  20.73 |    1.1x |
+| `acosh`                   |    17.79 |  19.09 |    1.1x |
 | `atanh`                   |    18.26 |  20.08 |    1.1x |
 | `asin`                    |     9.07 |  14.02 |    1.5x |
 | `asind`                   |    10.75 |      - |       - |
@@ -389,8 +389,8 @@ is better).
 | `sigmoid_fast`            |    0.104 |      - |       - |
 | `sigmoid_grad`            |    0.379 |      - |       - |
 | `logsigmoid`              |    0.411 |      - |       - |
-| `asinh`                   |    0.843 |  5.800 |    6.9x |
-| `acosh`                   |    0.729 |  5.358 |    7.3x |
+| `asinh`                   |    0.400 |  6.001 |   15.0x |
+| `acosh`                   |    0.402 |  5.304 |   13.2x |
 | `atanh`                   |    0.543 |  6.060 |   11.2x |
 | `asin`                    |    0.254 |  5.607 |   22.1x |
 | `asind`                   |    0.283 |      - |       - |
@@ -511,8 +511,8 @@ cycles/element; `?` = no throughput region (branchy, see `examples/mca_target.rs
 | `silu_checked`            |         60.97 |                 1.177 |
 | `softsign`                |         21.02 |                 0.639 |
 | `sqrt1pm1`                |         36.02 |                 1.431 |
-| `asinh`                   |         74.48 |                 3.316 |
-| `acosh`                   |         97.88 |                 3.038 |
+| `asinh`                   |         76.00 |                 1.796 |
+| `acosh`                   |         74.99 |                 1.855 |
 | `atanh`                   |        100.83 |                 2.382 |
 | `asin`                    |         60.91 |                 1.022 |
 | `asind`                   |         72.61 |                 1.149 |
