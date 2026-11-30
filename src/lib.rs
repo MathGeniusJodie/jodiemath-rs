@@ -58,35 +58,85 @@ macro_rules! exp_r_poly {
     }};
 }
 
-// Cody-Waite reduction and poly; caller must ensure x is in EXP_CLAMP_LO..=EXP_CLAMP_HI.
-macro_rules! exp_reduce {
-    ($x:expr) => {{
-        let x = $x;
-        const ROUND_MAGIC: f32 = 12582912.0; // 1.5 * 2^23
-        let k = fma(x, LOG2_E, ROUND_MAGIC) - ROUND_MAGIC;
-        let r = fma(-k, LN2_HI, x);
-        let r = fma(-k, LN2_LO, r);
-        let c: [f32; 5] = [
-            0.50000006,
-            0.16666451,
-            0.041665636,
-            0.008_374_871,
-            0.0013946877,
-        ];
-        let r2 = r * r;
-        let l1 = fma(c[1], r, c[0]);
-        let l2 = fma(c[3], r, c[2]);
-        let l3 = fma(c[4], r2, l2);
-        let m = fma(l3, r2, l1);
-        let s = fma(m, r2, r);
-        let (t1, t2) = exp2_field_split(k);
-        fma(s, t1, t1) * t2
-    }};
+/// Where a function `2^(n+f)` of `x` leaves the normal range.
+#[derive(Clone, Copy)]
+struct ExpDomain {
+    /// The largest `x` that rounds to 0.
+    zero: f32,
+    /// The smallest `x` with a normal result.
+    normal: f32,
+    /// The smallest `x` that rounds to infinity.
+    inf: f32,
 }
 
-/// Clamp bounds for `exp_checked` in `x` units.
-const EXP_CLAMP_LO: f32 = -104.665_22;
-const EXP_CLAMP_HI: f32 = 88.722_84;
+const EXP_DOMAIN: ExpDomain = ExpDomain { zero: -103.972_084, normal: -87.336_54, inf: 88.722_84 };
+const EXP2_DOMAIN: ExpDomain = ExpDomain { zero: -150.0, normal: -126.0, inf: 128.0 };
+
+/// `p * 2^n` for `p` in `[0.5, 2)`, where `nm` is `n + 1.5 * 2^23`. Any
+/// `x < d.inf` works, but not NaN.
+///
+/// Normal results add `n` to `p`'s exponent field, which reaches all of
+/// `[-126, 128]` in one step. Subnormal ones are rounded by an add instead of a
+/// multiply, so no subnormal goes through an operation that takes an assist:
+/// `p * 2^(n+64)` is added to a number with ulp `2^(64-149)`, so the low bits of
+/// the sum are the result's.
+#[inline(always)]
+fn exp_scale(p: f32, nm: f32, x: f32, d: ExpDomain) -> f32 {
+    const BIAS: u32 = 64 << 23;
+    const ROUND: u32 = f32::MIN_POSITIVE.to_bits() + BIAS;
+    let scaled = p.to_bits().wrapping_add(nm.to_bits() << 23);
+    if x < d.normal {
+        // Keeps this a branch in scalar code. As a select, the add is on the
+        // latency path of every result; vectorized code is the same either way.
+        std::hint::cold_path();
+        let sum = f32::from_bits(scaled.wrapping_add(BIAS)) + f32::from_bits(ROUND);
+        let subnormal = f32::from_bits(sum.to_bits().wrapping_sub(ROUND));
+        if x <= d.zero {
+            0.0
+        } else {
+            subnormal
+        }
+    } else {
+        f32::from_bits(scaled)
+    }
+}
+
+/// [`exp_scale`] for every `x`.
+#[inline(always)]
+#[allow(clippy::neg_cmp_op_on_partial_ord)] // `!(x < inf)` catches NaN too
+fn exp_scale_checked(p: f32, nm: f32, x: f32, d: ExpDomain) -> f32 {
+    let r = exp_scale(p, nm, x, d);
+    let spec = if x.is_nan() { x } else { f32::INFINITY };
+    if !(x < d.inf) {
+        spec
+    } else {
+        r
+    }
+}
+
+/// `e^x = p * 2^n`, as `p` and `nm` for [`exp_scale`].
+#[inline(always)]
+fn exp_reduce(x: f32) -> (f32, f32) {
+    const ROUND_MAGIC: f32 = 12582912.0; // 1.5 * 2^23
+    let nm = fma(x, LOG2_E, ROUND_MAGIC);
+    let n = nm - ROUND_MAGIC;
+    let r = fma(-n, LN2_HI, x);
+    let r = fma(-n, LN2_LO, r);
+    let c: [f32; 5] = [
+        0.50000006,
+        0.16666451,
+        0.041665636,
+        0.008_374_871,
+        0.0013946877,
+    ];
+    let r2 = r * r;
+    let l1 = fma(c[1], r, c[0]);
+    let l2 = fma(c[3], r, c[2]);
+    let l3 = fma(c[4], r2, l2);
+    let m = fma(l3, r2, l1);
+    // Adding the 1 last keeps its rounding the only one at p's scale.
+    (fma(m, r2, r) + 1.0, nm)
+}
 
 // Q(f) = (2^f - 1)/f for f in [0, 1).
 macro_rules! exp2_q_poly {
@@ -110,6 +160,26 @@ macro_rules! exp2_q_poly_centered {
         let h = fma(g2, f2, g1);
         fma(h, f2, g0)
     }};
+}
+
+/// `(2^f - 1)/f` over `f` in `[-0.5, 0.5]`, rel err `2^-28.3` of `2^f`.
+const EXP2_E: [f32; 6] = [
+    LN_2,
+    0.240_226_48,
+    0.055_503_6,
+    0.009_618_506,
+    0.001_339_081_2,
+    0.000_153_264_96,
+];
+
+#[inline(always)]
+fn exp2_e_poly(f: f32) -> f32 {
+    let c = EXP2_E;
+    let f2 = f * f;
+    let l0 = fma(c[1], f, c[0]);
+    let l1 = fma(c[3], f, c[2]);
+    let l2 = fma(c[5], f, c[4]);
+    fma(fma(l2, f2, l1), f2, l0)
 }
 
 macro_rules! exp_pos_neg_core {
@@ -257,21 +327,14 @@ pub fn exp2_kf(k: f32, f: f32) -> f32 {
     fma(q, exp2int * f, exp2int)
 }
 
+/// Computes `2^x` across the full f32 domain with saturation.
 #[inline(always)]
-#[allow(clippy::approx_constant)] // g0's constant term is a fitted minimax
 pub fn exp2_checked(x: f32) -> f32 {
-    // Splitting k = k1 + k2 keeps both powers of 2 representable across clamp range.
-    let xs = x.clamp(-151.0, 128.0);
-    let k = xs.floor();
-    let f = xs - k;
     const ROUND_MAGIC: f32 = 12582912.0; // 1.5 * 2^23
-    let k1b = fma(xs, 0.5, ROUND_MAGIC) - (ROUND_MAGIC - 383.0); // k1 + 383
-    let k2b = (k + 766.0) - k1b; // k2 + 383, exact: all integers
-    let t1 = f32::from_bits((k1b.to_bits() << 8) & EXPONENT_MASK);
-    let t2 = f32::from_bits((k2b.to_bits() << 8) & EXPONENT_MASK);
-    let q = exp2_q_poly!(f);
-    let p = fma(q, t1 * f, t1);
-    p * t2
+    let nm = x + ROUND_MAGIC;
+    let f = x - (nm - ROUND_MAGIC);
+    let p = fma(exp2_e_poly(f), f, 1.0);
+    exp_scale_checked(p, nm, x, EXP2_DOMAIN)
 }
 
 /// Computes `x * 2^n` (`ldexp`/`scalbn`).
@@ -1227,18 +1290,25 @@ pub fn log10p1(x: f32) -> f32 {
     }
 }
 
-/// Computes `e^x` via Cody-Waite range reduction.
+/// `e^x` without domain checks: valid for `x` in `[-87.33654, 88.72283]`, i.e.
+/// normal results only, and NaN.
 #[doc(alias = "expf")]
 #[inline(always)]
 pub fn exp(x: f32) -> f32 {
     const ROUND_MAGIC: f32 = 12582912.0; // 1.5 * 2^23
-    let k = fma(x, LOG2_E, ROUND_MAGIC) - ROUND_MAGIC;
-    let r = fma(-k, LN2_HI, x);
-    let r = fma(-k, LN2_LO, r);
-    // c0 and c1 are pinned to 1.0 to preserve correct behavior near zero.
+    let nm = fma(x, LOG2_E, ROUND_MAGIC);
+    let n = nm - ROUND_MAGIC;
+    let r = fma(-n, LN2_HI, x);
+    let r = fma(-n, LN2_LO, r);
     let p = exp_r_poly!(r);
-    let (t1, t2) = exp2_field_split(k);
-    p * t1 * t2
+    // Unlike a 2^n factor, this reaches n = 128, where p < 1.
+    let r = f32::from_bits(p.to_bits().wrapping_add(nm.to_bits() << 23));
+    // The shifted payload of a NaN can turn p's into a number.
+    if x.is_nan() {
+        x
+    } else {
+        r
+    }
 }
 
 /// Computes `e^x * 2^s`.
@@ -1269,7 +1339,8 @@ pub fn exp_narrow(x: f32) -> f32 {
 /// Computes `e^x` across the full f32 domain with saturation.
 #[inline(always)]
 pub fn exp_checked(x: f32) -> f32 {
-    exp_reduce!(x.clamp(EXP_CLAMP_LO, EXP_CLAMP_HI))
+    let (p, nm) = exp_reduce(x);
+    exp_scale_checked(p, nm, x, EXP_DOMAIN)
 }
 
 // Evaluates e^r - 1 as r + r^2*P(r) to avoid cancellation near zero.
@@ -1590,12 +1661,25 @@ pub fn coshm1(x: f32) -> f32 {
     }
 }
 
+/// `e^|x|`, infinite past [`exp`]'s domain. `sinh_throughput` and
+/// `cosh_throughput` take `e^-|x|` as its reciprocal.
+#[inline(always)]
+fn exp_abs(x: f32) -> f32 {
+    let a = x.abs();
+    let e = exp(a);
+    if a >= EXP_DOMAIN.inf {
+        f32::INFINITY
+    } else {
+        e
+    }
+}
+
 /// Throughput-optimized `sinh(x)`.
 #[inline(always)]
 pub fn sinh_throughput(x: f32) -> f32 {
     let a = sinh_small(x);
-    let e = exp(x);
-    let b = 0.5 * (e - 1.0 / e);
+    let e = exp_abs(x);
+    let b = (0.5 * (e - 1.0 / e)).copysign(x);
     if x.abs() < 0.5 {
         a
     } else {
@@ -1606,7 +1690,7 @@ pub fn sinh_throughput(x: f32) -> f32 {
 /// Throughput-optimized `cosh(x)`.
 #[inline(always)]
 pub fn cosh_throughput(x: f32) -> f32 {
-    let e = exp(x);
+    let e = exp_abs(x);
     0.5 * (e + 1.0 / e)
 }
 
@@ -1721,7 +1805,7 @@ fn log1p_unit(e: f32) -> f32 {
 #[inline(always)]
 fn softplus_impl(x: f32) -> f32 {
     let ax = x.abs();
-    let e = exp_narrow(-ax.min(87.0));
+    let e = exp(-ax.min(87.0));
     let corr = if ax > 87.0 { 0.0 } else { log1p_unit(e) };
     let normal = x.max(0.0) + corr;
     if x.is_nan() {
@@ -1781,7 +1865,8 @@ pub fn gelu(x: f32) -> f32 {
     let h = 0.5 * xs;
     let p = h * xs;
     let pe = fma(h, xs, -p);
-    let e = exp_reduce!(-p);
+    let (ep, nm) = exp_reduce(-p);
+    let e = exp_scale(ep, nm, -p, EXP_DOMAIN);
     // Preserves sign of -0.0 in closing fma.
     let s = (x.to_bits() as i32 >> 31) as u32;
     let addend = f32::from_bits(x.to_bits() & (!s | 0x8000_0000));
@@ -2452,15 +2537,13 @@ pub fn erf(x: f32) -> f32 {
     }
 }
 
-// Clamps on |x| ensure exponents stay within exp_reduce!'s valid range.
+// Large enough that e^(-xs^2) is already 0.
 const ERFC_XS_CLAMP: f32 = 10.21;
-const _: () = assert!((ERFC_XS_CLAMP as f64) * (ERFC_XS_CLAMP as f64) <= -(EXP_CLAMP_LO as f64));
-// Below 150*ln2, e^-p underflows to 0.
-const _: () = assert!((ERFC_XS_CLAMP as f64) * (ERFC_XS_CLAMP as f64) > 103.97207708399179);
+const _: () = assert!((ERFC_XS_CLAMP as f64) * (ERFC_XS_CLAMP as f64) > -(EXP_DOMAIN.zero as f64));
 
 // Upper bound ensuring 2*e^(xs^2) overflows to +inf within f32 range.
 const ERFCX_XS_CLAMP: f32 = 9.41;
-const _: () = assert!((ERFCX_XS_CLAMP as f64) * (ERFCX_XS_CLAMP as f64) <= EXP_CLAMP_HI as f64);
+const _: () = assert!((ERFCX_XS_CLAMP as f64) * (ERFCX_XS_CLAMP as f64) <= EXP_DOMAIN.inf as f64);
 const _: () = assert!((ERFCX_XS_CLAMP as f64) * (ERFCX_XS_CLAMP as f64) > 88.02969187150839);
 
 // erfcx(xa) = erfc(xa) * exp(xa^2) for xa >= 0.
@@ -2518,7 +2601,8 @@ pub fn erfc(x: f32) -> f32 {
     let p = xs * xs;
     let pe = fma(xs, xs, -p);
     let r = erfcx_pos(xa);
-    let e = exp_reduce!(-p);
+    let (ep, nm) = exp_reduce(-p);
+    let e = exp_scale(ep, nm, -p, EXP_DOMAIN);
     fma(mulsign(e, x), fma(-r, pe, r), w)
 }
 
@@ -2650,10 +2734,8 @@ pub fn erfinv(x: f32) -> f32 {
 
 const NORM_CDF_XS_CLAMP: f32 = 14.44;
 const _: () = assert!(
-    (NORM_CDF_XS_CLAMP as f64) * (NORM_CDF_XS_CLAMP as f64) * 0.5 <= -(EXP_CLAMP_LO as f64)
+    (NORM_CDF_XS_CLAMP as f64) * (NORM_CDF_XS_CLAMP as f64) * 0.5 > -(EXP_DOMAIN.zero as f64)
 );
-const _: () =
-    assert!((NORM_CDF_XS_CLAMP as f64) * (NORM_CDF_XS_CLAMP as f64) * 0.5 > 103.97207708399179);
 
 /// Inverse complementary error function for `x` in `(0, 2)`.
 #[inline(always)]
@@ -2866,7 +2948,9 @@ pub fn carg(re: f32, im: f32) -> f32 {
 /// Complex exponential `e^(re + im * i) = e^re * (cos(im) + i * sin(im))`.
 #[inline(always)]
 pub fn cexp(re: f32, im: f32) -> (f32, f32) {
-    let m = exp(re);
+    // Not exp, which is garbage where this overflows or goes subnormal, nor
+    // exp_checked, which is slower here on AVX2 and in scalar code.
+    let m = exp_scaled(re, 0);
     (m * cos(im), m * sin(im))
 }
 
@@ -3007,16 +3091,6 @@ fn log2_parts<const EDGES: bool>(x: f32) -> Log2Parts {
     Log2Parts { hi: s, lo: l, approx: fma(lo, LOG2_E, s) }
 }
 
-/// `(2^f - 1)/f` over `f` in `[-0.5, 0.5]`, rel err `2^-28.3` of `2^f`.
-const EXP2_E: [f32; 6] = [
-    LN_2,
-    0.240_226_48,
-    0.055_503_6,
-    0.009_618_506,
-    0.001_339_081_2,
-    0.000_153_264_96,
-];
-
 /// `2^(l*y)`. The `powf` family's exp half.
 #[inline(always)]
 #[allow(clippy::neg_cmp_op_on_partial_ord)] // `!(|n| < 160)` catches NaN too
@@ -3027,12 +3101,7 @@ fn exp2_log2_mul(l: Log2Parts, y: f32) -> f32 {
     // f = l*y - n, from the exact product of y and l.hi.
     let v = l.hi * y;
     let f = (v - n) + fma(l.lo, y, fma(l.hi, y, -v));
-    let c = EXP2_E;
-    let f2 = f * f;
-    let l0 = fma(c[1], f, c[0]);
-    let l1 = fma(c[3], f, c[2]);
-    let l2 = fma(c[5], f, c[4]);
-    let p = fma(fma(fma(l2, f2, l1), f2, l0), f, 1.0);
+    let p = fma(exp2_e_poly(f), f, 1.0);
     // p * 2^n. nm's low bits are n in two's complement. 2^(n - floor(n/2)) goes
     // in as an integer add into p's exponent field, which cannot leave the
     // normal range, and 2^floor(n/2) as a multiply, which overflows or

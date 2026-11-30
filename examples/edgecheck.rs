@@ -725,6 +725,13 @@ fn real_main() {
     // fix introduced and then fixed with exp2_checked's own k1/k2 split;
     // pinned here so it can't silently come back.
     check_finite("exp(88.37628)", exp(88.37628));
+    // Both ends of exp's documented domain, and NaNs whose low payload bits
+    // would land in the exponent field.
+    check("exp(88.72283)", exp(88.72283), (88.72283f32 as f64).exp() as f32);
+    check("exp(-87.33654)", exp(-87.33654), (-87.33654f32 as f64).exp() as f32);
+    check("exp(nan)", exp(f32::NAN), f32::NAN);
+    check("exp(nan payload)", exp(f32::from_bits(0x7fd5_5555)), f32::NAN);
+    check("exp(-nan payload)", exp(f32::from_bits(0xffd5_5555)), f32::NAN);
 
     // exp_scaled (backlog idea #117): e^x*2^s, s folded into exp's own
     // exponent-field split.
@@ -925,6 +932,17 @@ fn real_main() {
     check("sinh_throughput(-0)", sinh_throughput(-0.0), -0.0);
     check("cosh_throughput(0)", cosh_throughput(0.0), 1.0);
     check("cosh_throughput(-0)", cosh_throughput(-0.0), 1.0);
+    // Saturation: exp's domain ends at 88.72283, exp_abs's select takes over.
+    check_finite("sinh_throughput(-88.72283)", sinh_throughput(-88.72283));
+    check_finite("cosh_throughput(-88.72283)", cosh_throughput(-88.72283));
+    for x in [100.0, 2048.0, f32::MAX, f32::INFINITY] {
+        check("sinh_throughput(big)", sinh_throughput(x), f32::INFINITY);
+        check("sinh_throughput(-big)", sinh_throughput(-x), f32::NEG_INFINITY);
+        check("cosh_throughput(big)", cosh_throughput(x), f32::INFINITY);
+        check("cosh_throughput(-big)", cosh_throughput(-x), f32::INFINITY);
+    }
+    check("sinh_throughput(nan)", sinh_throughput(f32::NAN), f32::NAN);
+    check("cosh_throughput(nan)", cosh_throughput(f32::NAN), f32::NAN);
 
     // sinh_checked/cosh_checked: full range (backlog idea #85's fifth
     // wave) -- exp_pos_neg_checked_half clamps x to +-170 (comfortably

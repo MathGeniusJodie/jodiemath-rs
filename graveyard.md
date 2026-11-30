@@ -428,6 +428,49 @@ Rejected after screening. Sinh's worst-point budget had 3.055 ulp from rounding 
 ### Split exponent fields: smaller code was reverted over unchecked outputs
 **Rejected.** A maskless `exp2_field_split` took six operations instead of eight and shrank 23 throughput regions without growing any: `exp` 60→55 instructions and `powf_checked` 251→245. It was bit-identical for `k` in [-200,200), with identical in-domain fuzz across 16 groups, but the unchecked `cosh(2048)` changed from infinity to a plausible finite 1.0666397e35; all 55 changed corpus entries were unchecked and out of domain. It was reverted. Applying the variant only to callers that clamp `k` remains a possible zero-behavior-change optimization; a verified bit-trick range must include every caller's *reachable* values, not merely normal test values.
 
+### exp_checked, exp2_checked: subnormals rounded by an add, behind a cold branch
+**Shipped.** Both clamped `x` and scaled by two powers of two. `exp_scale` instead adds `n` to the exponent field of
+`p`, which covers every normal result in one step (`n = 128` only occurs with `p < 1`), and rounds subnormal results
+with a magic add, so nothing has a subnormal operand or result. Saturation and NaN are selects at the end instead of
+clamps in front. `exp2_checked` also moves to `powf`'s centered `EXP2_E`. `erfc`, `gelu`, `sigmoid_grad`, `tanh_grad`
+and the sRGB pair pick it up.
+- As a select, the subnormal add is on the latency path of every result (exp2 49.6 cycles, in a chain
+  ending in bit ops). `cold_path` makes it a branch in scalar code (38-40), and the loop vectorizer if-converts it to the same code as before.
+- `exp_checked` keeps the `r + r^2*m` polynomial: `1 + r*q`, as exp2 uses, is one fma level shorter but max 2.
+
+i5-1145G7, core cycles. Throughput per 16 lanes: exp2 20.05 → 12.2, exp 20.0 → 13.1, erfc 44.9 → 39.6, gelu 46.9 →
+41.9, tanh_grad 28.1 → 22.0, sigmoid_grad 26.0 → 19.5, sRGB 42.3/40.1 → 35.2/34.3. With denormal or saturated results,
+where there were assists, exp2 and exp take the same 12-13 (from 127-171), erfc 40 (from 190). Latency through a float
+chain: exp2 45.1 → 39.5, exp 52.4 → 47.2. `target-cpu=haswell` is slower on normal results, exp2 23.4 → 25.7, exp 23.3 → 29.5 and erfc
+55-57 → 64, and 6-12x faster on exp2 and exp's saturated ones.
+Exhaustive avg/max: exp2 0.0139/1 → 0.0028/1, srgb_to_linear max 7 → 6; `exp_checked`, `erfc`, `gelu`, `tanh_grad`
+and `sigmoid_grad` are bit-identical.
+**Rejected:** `max(bits(x), bits(inf))` for the inf/NaN select: AVX2 exp 26.1, but AVX-512 13.1/14.1. Scaling by two
+powers of two, as `powf` does (exp2 13.1): denormal assists. Scaling inside the final fma, `fma(q*2^n, f, 2^n)`, so the
+subnormal sum rounds once: normal results need `2^n` for 255 values of `n`, one more than there are normal powers of
+two. Doing that for subnormal lanes only: 13.3 cycles, and max 2 near -126.
+
+### exp: one exponent add, no split
+**Shipped.** After the entry above `exp_checked` was faster than the unchecked `exp`. `exp` now adds `n` to the
+exponent field of its unchanged polynomial: normal results only, like `exp2`, and bit-identical on
+`[-87.33654, 88.72283]`. `n = 128` works because `p < 1` there, which is what `exp_narrow`'s `2^n` factor can't reach.
+Outside that it is now garbage, where the split gave correct infinities, subnormals and zeros out to about ±176.
+- NaN needs its own select: the shifted low payload bits otherwise turn `p`'s NaN into a number. It is free in
+  throughput and about 1 cycle of latency.
+- `sinh_throughput` and `cosh_throughput` depended on the old range. `exp(|x|)` with one overflow select is as fast as
+  plain `exp`, needs no subnormals, and saturates at any `x` (both gave NaN at ±inf and garbage past ±177).
+  `exp_checked` there gets max 4 → 3 and 3 → 2, but 23.0/19.3 cycles, 5 more of latency and 40% slower on AVX2.
+- `cexp` keeps the split through `exp_scaled(re, 0)`. `exp_checked` gives AVX-512 57 → 52 cycles, but AVX2 79 → 87
+  and scalar latency 74 → 85, where LLVM packs sin and cos differently.
+
+i5-1145G7, core cycles, throughput per 16 lanes and latency through a float chain. exp 18.0 → 11.0 and 41.1 → 39.3,
+AVX2 19.9 → 13.4; sinh_throughput 28.0 → 21.0 and 62.1 → 62.9, AVX2 32 → 34; cosh_throughput 24.0 → 17.1 and 60.3 →
+60.4, AVX2 24.9 → 22.8; logsigmoid (`exp` for `exp_narrow`) 28.2 → 26.3 and 69.6 → 70.6, bit-identical.
+**Finding.** LLVM does the scalar exponent add in a general-purpose register. A latency chain that ends in bit ops, as
+quickbench's does, hides the trip back: 3 cycles on `exp`, 4 on `exp_checked`.
+**Rejected:** degree 6 (`1 + r*q`, coefficients `0.4999999, 0.16666588, 0.041669976, 0.008361505, 0.0013677317`):
+worst error 1.005 ulp on 400k samples, but 12.0 cycles and 4 more of latency.
+
 ## log family
 
 ### Denormal normalization: do not replace the rescale with leading-zero shifts

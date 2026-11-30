@@ -959,9 +959,12 @@ fn main() {
         // accurate while x*log2(e) stays inside exp2's unchecked domain
         // (see the "exp" block above for exp2 itself).
         let exp_domain = |x: f32| (-126.0..128.0).contains(&(x * std::f32::consts::LOG2_E));
-        let s = measure!(exp_domain, exp, exp_u10);
+        // exp's own documented domain: normal results only. exp_domain lets in
+        // -87.336548 as well, whose product rounds up to -126.
+        let exp_normal_domain = |x: f32| (-87.33654..=88.72283).contains(&x);
+        let s = measure!(exp_normal_domain, exp, exp_u10);
         report("exp", &s, t0);
-        let s = measure!(exp_domain, |x: f32| x.exp(), exp_u10);
+        let s = measure!(exp_normal_domain, |x: f32| x.exp(), exp_u10);
         report("std exp", &s, t0);
         // exp_narrow's own documented domain (backlog ideas #23/#112):
         // k=round(x*log2(e)) in [-126,127], a single exponent field's own

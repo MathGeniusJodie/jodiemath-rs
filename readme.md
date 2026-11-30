@@ -20,7 +20,7 @@ All functions auto-vectorize, it's a hard requirement.
 | `log_2`                         |               1 |            1.0x |              10.1x |
 | `log_2_unchecked (+)`           |               1 |            1.1x |              12.1x |
 | `exp2`                          |               1 |            1.1x |              12.6x |
-| `exp2_checked`                  |               1 |            0.9x |               8.1x |
+| `exp2_checked`                  |               1 |            1.1x |              13.5x |
 | `exp10`                         |               2 |               - |                  - |
 | `exp10_checked`                 |               1 |               - |                  - |
 | `sin (\|x\|<2^24*pi)`           |               2 |            0.9x |              11.2x |
@@ -39,19 +39,19 @@ All functions auto-vectorize, it's a hard requirement.
 | `log1pmx`                       |               3 |               - |                  - |
 | `log2p1`                        |               2 |               - |                  - |
 | `log10p1`                       |               2 |               - |                  - |
-| `exp`                           |               3 |            1.0x |               9.0x |
+| `exp`                           |               3 |            1.1x |              15.0x |
 | `exp_narrow`                    |               3 |            1.0x |              12.5x |
 | `expm1`                         |               2 |            1.2x |              22.4x |
 | `expm1_narrow`                  |               2 |            1.3x |              24.1x |
 | `expm1_checked`                 |               2 |               - |                  - |
-| `exp_checked`                   |               1 |            0.8x |               8.1x |
+| `exp_checked`                   |               1 |            0.9x |              12.7x |
 | `exp_m1_over_x_narrow`          |               2 |               - |                  - |
 | `exp2m1`                        |               2 |               - |                  - |
 | `exp10m1`                       |               3 |               - |                  - |
 | `sinh`                          |               3 |            1.1x |              14.0x |
 | `cosh`                          |               2 |            1.1x |              16.5x |
-| `sinh_throughput`               |               4 |            1.0x |              13.6x |
-| `cosh_throughput`               |               3 |            1.0x |              15.8x |
+| `sinh_throughput`               |               4 |            0.9x |              17.6x |
+| `cosh_throughput`               |               3 |            1.0x |              22.4x |
 | `sinh_narrow`                   |               3 |            1.2x |              18.1x |
 | `cosh_narrow`                   |               2 |            1.2x |              22.3x |
 | `sinh_checked`                  |               3 |            1.0x |              13.1x |
@@ -88,7 +88,7 @@ All functions auto-vectorize, it's a hard requirement.
 | `erfinv`                        |               3 |               - |                  - |
 | `erfc_inv`                      |               4 |               - |                  - |
 | `logit`                         |               3 |               - |                  - |
-| `srgb_to_linear`                |               7 |               - |                  - |
+| `srgb_to_linear`                |               6 |               - |                  - |
 | `linear_to_srgb`                |               8 |               - |                  - |
 | `atan2`                         |               3 |            1.3x |              20.1x |
 | `atan2_latency`                 |               3 |            1.3x |              24.3x |
