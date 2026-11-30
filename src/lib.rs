@@ -1323,19 +1323,6 @@ pub fn exp_scaled(x: f32, s: i32) -> f32 {
     p * t1 * t2
 }
 
-/// Computes `e^x` via a single exponent field. Valid for `x` in `[-87.3, 88.7]`.
-#[doc(hidden)] // pub only so examples/mca_target.rs can benchmark it directly
-#[inline(always)]
-pub fn exp_narrow(x: f32) -> f32 {
-    const ROUND_MAGIC: f32 = 12582912.0; // 1.5 * 2^23
-    let k = fma(x, LOG2_E, ROUND_MAGIC) - ROUND_MAGIC;
-    let r = fma(-k, LN2_HI, x);
-    let r = fma(-k, LN2_LO, r);
-    let p = exp_r_poly!(r);
-    let exp2int = exp2int_field!(k);
-    p * exp2int
-}
-
 /// Computes `e^x` across the full f32 domain with saturation.
 #[inline(always)]
 pub fn exp_checked(x: f32) -> f32 {

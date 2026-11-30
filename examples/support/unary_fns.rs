@@ -45,7 +45,6 @@ const UNARY_FNS: &[(&str, fn(f32) -> f32)] = &[
     ("exp2m1", exp2m1),
     ("exp_checked", exp_checked),
     ("exp_m1_over_x_narrow", exp_m1_over_x_narrow),
-    ("exp_narrow", exp_narrow),
     ("expm1", expm1),
     ("expm1_checked", expm1_checked),
     ("expm1_narrow", expm1_narrow),

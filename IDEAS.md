@@ -149,9 +149,9 @@ These improve a function without costing speed, so any win is worth taking.
       after the port-0 pass"): `min(|s|, 1)` with the sign or'd back is bit-identical for `sin_wide` and
       `cos_wide` over all 2^32 inputs, and gives cos −3.6% but sin +2.4%; the compare-and-mask form is
       similar. Using it in `cos_wide` only is the untried, shippable part.
-- **`exp_r_poly!`: compute `e^r - 1` and fold the `+ 1` into the caller.** `exp_reduce!` already does this.
-  All six call sites (`exp`, `exp_scaled`, `exp_narrow`, `sigmoid`, `exp_neg_scaled64!`, `silu_checked`)
-  end in a multiply by an exact power of two, so each can absorb the `+1` as `fma(s, t, t)`. On the
+- **`exp_r_poly!`: compute `e^r - 1` and fold the `+ 1` into the caller.** `exp_reduce` already peels it.
+  `exp_scaled`, `sigmoid`, `exp_neg_scaled64!` and `silu_checked` end in a multiply by an exact power of two, so
+  each can absorb the `+1` as `fma(s, t, t)`. `exp` scales with an integer add, so it would have to keep the add. On the
   polynomial alone: max 2.392 to 2.148, avg 0.7165 to 0.6783, no extra instructions, and at the call sites
   it probably saves one add. `exp_r_poly!` is a core kernel, so this needs `jm core claim` and a
   whole-crate accuracy sweep. Don't combine it with a degree-6 bump (measured: 5-23% slower).

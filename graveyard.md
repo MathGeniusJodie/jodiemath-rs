@@ -466,6 +466,11 @@ Outside that it is now garbage, where the split gave correct infinities, subnorm
 i5-1145G7, core cycles, throughput per 16 lanes and latency through a float chain. exp 18.0 → 11.0 and 41.1 → 39.3,
 AVX2 19.9 → 13.4; sinh_throughput 28.0 → 21.0 and 62.1 → 62.9, AVX2 32 → 34; cosh_throughput 24.0 → 17.1 and 60.3 →
 60.4, AVX2 24.9 → 22.8; logsigmoid (`exp` for `exp_narrow`) 28.2 → 26.3 and 69.6 → 70.6, bit-identical.
+
+`exp_narrow`, the single-`2^n`-factor tier, is removed: `exp` gives the same bits wherever both are valid and reaches
+further up, at 11.0 cycles against 13.0 (AVX2 13.4 against 13.6). Only its latency was better, 37.2 against 39.3, and
+it kept the subnormal results down to -87.68.
+
 **Finding.** LLVM does the scalar exponent add in a general-purpose register. A latency chain that ends in bit ops, as
 quickbench's does, hides the trip back: 3 cycles on `exp`, 4 on `exp_checked`.
 **Rejected:** degree 6 (`1 + r*q`, coefficients `0.4999999, 0.16666588, 0.041669976, 0.008361505, 0.0013677317`):

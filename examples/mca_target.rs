@@ -297,9 +297,6 @@ throughput_fn!(
     |x: f32| exp_scaled(x, 3)
 );
 
-latency_fn!(lat_exp_narrow, "exp_narrow_latency", exp_narrow);
-throughput_fn!(thr_exp_narrow, "exp_narrow_throughput", exp_narrow);
-
 latency_fn!(lat_exp_checked, "exp_checked_latency", exp_checked);
 throughput_fn!(thr_exp_checked, "exp_checked_throughput", exp_checked);
 
@@ -785,7 +782,6 @@ fn main() {
         lat_log10p1, thr_log10p1;
         lat_exp, thr_exp;
         lat_exp_scaled, thr_exp_scaled;
-        lat_exp_narrow, thr_exp_narrow;
         lat_exp_checked, thr_exp_checked;
         lat_expm1, thr_expm1;
         lat_expm1_narrow, thr_expm1_narrow;

@@ -755,19 +755,8 @@ fn real_main() {
     );
     check("exp_scaled(nan,0)", exp_scaled(f32::NAN, 0), f32::NAN);
 
-    // exp_narrow (backlog ideas #23/#112): same reduction/poly as exp,
-    // single exponent field instead of the split, valid only up to
-    // 88.37627 (one ulp below the k=128 edge above) -- pinned at its own
-    // documented boundary, not exp's.
-    check("exp_narrow(0)", exp_narrow(0.0), 1.0);
-    check_finite("exp_narrow(88.37627)", exp_narrow(88.37627));
-    check_finite("exp_narrow(-87.68311)", exp_narrow(-87.68311));
-    check("exp_narrow(1)==exp(1)", exp_narrow(1.0), exp(1.0));
-
-    // exp_checked: full range (backlog idea #18) -- x clamped before the
-    // reduction so k never leaves the k1/k2 split's own safe [-151,128)
-    // range, matching exp2_checked/exp10_checked's own saturation
-    // guarantees.
+    // exp_checked: full range (backlog idea #18), with the same saturation
+    // guarantees as exp2_checked/exp10_checked.
     check("exp_checked(0)", exp_checked(0.0), 1.0);
     check_finite("exp_checked(88.37628)", exp_checked(88.37628));
     check("exp_checked(1000)", exp_checked(1000.0), f32::INFINITY);
@@ -797,8 +786,8 @@ fn real_main() {
 
     check("expm1(0)", expm1(0.0), 0.0);
 
-    // expm1_narrow (backlog idea #201): same single-field mechanism and
-    // domain as exp_narrow, applied to expm1's own direct branch.
+    // expm1_narrow (backlog idea #201): a single exponent field, valid only
+    // up to 88.37627, one ulp below the k=128 edge above.
     check("expm1_narrow(0)", expm1_narrow(0.0), 0.0);
     check_finite("expm1_narrow(88.37627)", expm1_narrow(88.37627));
     check_finite("expm1_narrow(-87.68311)", expm1_narrow(-87.68311));
@@ -863,7 +852,7 @@ fn real_main() {
     );
 
     // exp_m1_over_x_narrow (backlog idea #201): same single-field
-    // mechanism/domain as exp_narrow/expm1_narrow.
+    // mechanism/domain as expm1_narrow.
     check("exp_m1_over_x_narrow(0)", exp_m1_over_x_narrow(0.0), 1.0);
     check_finite(
         "exp_m1_over_x_narrow(88.37627)",
@@ -910,7 +899,7 @@ fn real_main() {
 
     // sinh_narrow/cosh_narrow (backlog idea #201): single-exponent-field
     // tier via exp_pos_neg_narrow, valid over the symmetric
-    // [-87.68311, 87.68311] (tighter than exp_narrow's own domain since
+    // [-87.68311, 87.68311] (tighter than expm1_narrow's own domain since
     // both +k and -k must fit a single field at once).
     check("sinh_narrow(0)", sinh_narrow(0.0), 0.0);
     check("cosh_narrow(0)", cosh_narrow(0.0), 1.0);

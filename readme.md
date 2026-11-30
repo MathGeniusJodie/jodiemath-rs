@@ -40,7 +40,6 @@ All functions auto-vectorize, it's a hard requirement.
 | `log2p1`                        |               2 |               - |                  - |
 | `log10p1`                       |               2 |               - |                  - |
 | `exp`                           |               3 |            1.1x |              15.0x |
-| `exp_narrow`                    |               3 |            1.0x |              12.5x |
 | `expm1`                         |               2 |            1.2x |              22.4x |
 | `expm1_narrow`                  |               2 |            1.3x |              24.1x |
 | `expm1_checked`                 |               2 |               - |                  - |

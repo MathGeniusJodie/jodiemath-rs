@@ -217,7 +217,6 @@ fn main() {
     bench!("exp", exp);
     bench!("exp_scaled", |x: f32| exp_scaled(x, 3));
     bench!("std exp", |x: f32| x.exp());
-    bench!("exp_narrow", exp_narrow);
     bench!("exp_checked", exp_checked);
     bench!("expm1", expm1);
     bench!("expm1_narrow", expm1_narrow);

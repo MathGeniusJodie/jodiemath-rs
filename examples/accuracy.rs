@@ -966,20 +966,15 @@ fn main() {
         report("exp", &s, t0);
         let s = measure!(exp_normal_domain, |x: f32| x.exp(), exp_u10);
         report("std exp", &s, t0);
-        // exp_narrow's own documented domain (backlog ideas #23/#112):
-        // k=round(x*log2(e)) in [-126,127], a single exponent field's own
-        // range -- slightly narrower than exp_domain above.
-        let exp_narrow_domain = |x: f32| (-87.68311..=88.37627).contains(&x);
-        let s = measure!(exp_narrow_domain, exp_narrow, exp_u10);
-        report("exp_narrow", &s, t0);
         let s = measure!(exp_domain, expm1, expm1_u10);
         report("expm1", &s, t0);
         let s = measure!(exp_domain, |x: f32| x.exp_m1(), expm1_u10);
         report("std expm1", &s, t0);
-        // expm1_narrow's own documented domain (backlog idea #201, same
-        // mechanism as exp_narrow).
-        let exp_narrow_domain = |x: f32| (-87.68311..=88.37627).contains(&x);
-        let s = measure!(exp_narrow_domain, expm1_narrow, expm1_u10);
+        // expm1_narrow's own documented domain (backlog idea #201):
+        // k=round(x*log2(e)) in [-126,127], a single exponent field's own
+        // range -- slightly narrower than exp_domain above.
+        let narrow_domain = |x: f32| (-87.68311..=88.37627).contains(&x);
+        let s = measure!(narrow_domain, expm1_narrow, expm1_u10);
         report("expm1_narrow", &s, t0);
         // expm1_checked (backlog idea #111) is total, so it gets the whole
         // domain rather than exp_domain -- the same `everywhere` treatment
@@ -1006,9 +1001,9 @@ fn main() {
             is_zero.select(F64xN::splat(1.0), expm1_u10(v) / v)
         };
         // exp_m1_over_x_narrow's own documented domain (backlog idea
-        // #201, same mechanism as exp_narrow/expm1_narrow).
-        let exp_narrow_domain = |x: f32| (-87.68311..=88.37627).contains(&x);
-        let s = measure!(exp_narrow_domain, exp_m1_over_x_narrow, exp_m1_over_x_ref);
+        // #201, same mechanism as expm1_narrow).
+        let narrow_domain = |x: f32| (-87.68311..=88.37627).contains(&x);
+        let s = measure!(narrow_domain, exp_m1_over_x_narrow, exp_m1_over_x_ref);
         report("exp_m1_over_x_narrow", &s, t0);
     }
     if run("exp2m1") {
