@@ -1081,8 +1081,8 @@ atand 49742400 42b3fff9
 atand 4b490fda 42b3ffff
 atand 4bc65d40 42b40000
 atanh 00000000 00000000
-atanh 7f800000 ffc00000
-atanh ff800000 7fc00000
+atanh 7f800000 7fc00000
+atanh ff800000 ffc00000
 atanh 7fc00000 7fc00000
 atanh 00800000 00800000
 atanh 80800000 80800000
@@ -1129,7 +1129,7 @@ atanh becc5ca5 bed8630c
 atanh bd6d4a21 bd6d8e39
 atanh 34ddb3d9 34ddb3d9
 atanh 460be628 7fc00000
-atanh 3e81a89e 3e848aca
+atanh 3e81a89e 3e848ac9
 atanh 3e1a1cac 3e1b4aa8
 atanh 3e7e062b 3e81b7d4
 atanh 49603a33 7fc00000

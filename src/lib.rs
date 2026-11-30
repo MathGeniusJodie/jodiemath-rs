@@ -1016,6 +1016,9 @@ const FRAC_PI_4: f32 = std::f32::consts::FRAC_PI_4;
 // Cody-Waite split of ln(2). LN2_HI has 9 trailing zero mantissa bits so k*LN2_HI is exact.
 const LN2_HI: f32 = 0.693_145_75;
 const LN2_LO: f32 = 1.428_606_8e-6;
+
+// 2^-23, for exponents kept shifted left by 23.
+const EXPONENT_STEP: f32 = 1.0 / 8_388_608.0;
 const LOG10_2_HI: f32 = 0.301_025_4;
 const LOG10_2_LO: f32 = 4.605_039e-6;
 
@@ -1930,7 +1933,6 @@ struct ArchypSmall {
 /// infinite or NaN exactly when `x` is, which is then the result.
 #[inline(always)]
 fn archyp(x: f32, hi: f32, lo: f32, is_small: bool, small: ArchypSmall) -> f32 {
-    const EXPONENT_STEP: f32 = 1.0 / 8_388_608.0; // 2^-23
 
     // 2*(hi + lo) = 2^k * (1+s), with k kept shifted left by 23: the fmas that
     // multiply it by ln(2) scale it back for free. s is summed from hi and lo
@@ -2029,38 +2031,46 @@ pub fn acosh(x: f32) -> f32 {
     archyp(x, half_x, root, is_small, small)
 }
 
-// atanh(x) ~ x * P(x^2) on |x| < 0.25.
-#[inline(always)]
-fn atanh_small(x: f32) -> f32 {
-    let x2 = x * x;
-    let c0 = 0.3333338f32;
-    let c1 = 0.19981473f32;
-    let c2 = 0.15260197f32;
-    let p = fma(fma(c2, x2, c1), x2, c0);
-    fma(x * x2, p, x)
-}
+/// `(atanh(z) - z)/z^3` in `z^2`, over `|z| <= 1/3`, 0.08 ulp of `atanh`.
+const ATANH_TAIL: [f32; 4] = [0.333_332_06, 0.200_108_5, 0.139_995_7, 0.140_122_3];
 
 /// Computes the inverse hyperbolic tangent `atanh(x)` for `|x| < 1`.
+///
+/// `tanh(k*ln(2)/2)` is `(1-e)/(1+e)` with `e = 2^-k`, so the addition theorem
+/// makes `atanh(a)` the sum of `k*ln(2)/2` and `atanh(z)`, where
+/// `z = (a + e*a + e - 1)/(1-a + e*(1+a))`. The `k` that has `(1+a)/(1-a)` in
+/// about `[2^k, 2^(k+1)]` puts `z` in about `[0, 1/3]`, and `k = 0` is `z = a`.
 #[doc(alias = "atanhf")]
 #[inline(always)]
-#[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn atanh(x: f32) -> f32 {
     let a = x.abs();
-    let small = atanh_small(x);
-    let v = 2.0 * a / (1.0 - a);
-    let u = 1.0 + v;
-    let c = v - (u - 1.0);
-    let corr = c / u;
-    let corr = if corr.is_finite() { corr } else { 0.0 };
-    let l = ln_normal(u, 0.0) + corr;
-    let l = if u <= 0.0 { f32::NAN } else { l };
-    let l = if !(u < f32::INFINITY) { u * u } else { l };
-    let big = mulsign(0.5 * l, x);
-    if a < 0.25 {
-        small
-    } else {
-        big
-    }
+    let q = 1.0 - a;
+    // Half of 1+a, which makes the bit difference -k<<23 without a bias. Its
+    // rounding only picks k, at most 24, so e-1 is exact.
+    let half_p = fma(0.5, a, 0.5);
+    let neg_k = (q.to_bits() as i32).wrapping_sub(half_p.to_bits() as i32) & !0x007f_ffff;
+    let e = f32::from_bits(neg_k.wrapping_add(1.0f32.to_bits() as i32) as u32);
+    // Rounded once, as (e-1)+a is exact. e-q would not be for a < 0.5.
+    let num = fma(e, a, (e - 1.0) + a);
+    let den = fma(2.0, q, num);
+
+    let is_small = a < 1.0 / 3.0;
+    let z = if is_small { a } else { num / den };
+    // Still shifted left by 23: the fmas that multiply it by ln(2)/2 scale it
+    // back for free.
+    let neg_k = if is_small { 0.0 } else { neg_k as f32 };
+
+    // The 2^-30 is far too small to matter, but it keeps z2 from underflowing,
+    // which is very slow. z*z2 would underflow too, hence z*(z2*p).
+    let z2 = fma(z, z, 9.313_226e-10);
+    let c = ATANH_TAIL;
+    let p = fma(fma(fma(c[3], z2, c[2]), z2, c[1]), z2, c[0]);
+    let r = fma(z, z2 * p, fma(neg_k, -0.5 * LN2_LO * EXPONENT_STEP, z));
+    let r = fma(neg_k, -0.5 * LN2_HI * EXPONENT_STEP, r);
+
+    let r = if a == 1.0 { f32::INFINITY } else { r };
+    let r = if a > 1.0 { f32::NAN } else { r };
+    r.copysign(x)
 }
 
 // asin(sqrt(t))/sqrt(t) on t in [0, 0.25].
@@ -2652,6 +2662,17 @@ pub fn erfc_inv(y: f32) -> f32 {
     mulsign(erfc_inv_half(n), 1.0 - y)
 }
 
+// atanh(x) ~ x * P(x^2) on |x| < 0.25.
+#[inline(always)]
+fn atanh_small(x: f32) -> f32 {
+    let x2 = x * x;
+    let c0 = 0.3333338f32;
+    let c1 = 0.19981473f32;
+    let c2 = 0.15260197f32;
+    let p = fma(fma(c2, x2, c1), x2, c0);
+    fma(x * x2, p, x)
+}
+
 /// Logit function: `ln(p / (1 - p))` for `p` in `(0, 1)`.
 #[inline(always)]
 pub fn logit(p: f32) -> f32 {
@@ -2944,7 +2965,6 @@ const LOG2_TAIL: [f32; 6] = [
 #[inline(always)]
 #[allow(clippy::neg_cmp_op_on_partial_ord)] // `!(x < inf)` catches NaN too
 fn log2_parts<const EDGES: bool>(x: f32) -> Log2Parts {
-    const EXPONENT_STEP: f32 = 1.0 / 8_388_608.0; // 2^-23
     let tiny = x < f32::MIN_POSITIVE;
     let xs = if tiny { x * 16_777_216.0 } else { x };
     // Decompose xs = 2^e * m, keeping e shifted left by 23: the fma that adds

@@ -1378,6 +1378,12 @@ fn real_main() {
     check("atanh(1)", atanh(1.0), f32::INFINITY);
     check("atanh(-1)", atanh(-1.0), f32::NEG_INFINITY);
     check("atanh(2)", atanh(2.0), f32::NAN);
+    check("atanh(1+ulp)", atanh(1.0 + f32::EPSILON), f32::NAN);
+    check("atanh(inf)", atanh(f32::INFINITY), f32::NAN);
+    check("atanh(-inf)", atanh(f32::NEG_INFINITY), f32::NAN);
+    check("atanh(NaN)", atanh(f32::NAN), f32::NAN);
+    // The largest k, where e-1 would stop being exact one step further.
+    check("atanh(1-ulp)", atanh(1.0 - f32::EPSILON / 2.0), 8.664_34);
     // atanh(-0.0) was wrong purely as a downstream consequence of
     // log1p(-0.0)'s own bug (see above) -- fell out correct for free once
     // log1p was fixed, no separate change needed here.
@@ -2456,7 +2462,7 @@ fn real_main() {
     check_seam("asinh sqrt seam", asinh, 4096.0);
     check_seam("acosh seam", acosh, 1.25);
     check_seam("acosh sqrt seam", acosh, 4096.0);
-    check_seam("atanh seam", atanh, 0.25);
+    check_seam("atanh seam", atanh, 1.0 / 3.0);
     // logit's band is on |2p-1|, so its seams sit at p = 0.625 and
     // p = 0.375 -- both, since the two arms are not mirror images of
     // each other (the atanh poly is odd, the ln/log1p difference is not).

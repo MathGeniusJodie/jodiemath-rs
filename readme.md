@@ -70,7 +70,7 @@ All functions auto-vectorize, it's a hard requirement.
 | `softsign`                      |               1 |               - |                  - |
 | `asinh`                         |               1 |            1.1x |              14.5x |
 | `acosh`                         |               1 |            1.1x |              13.4x |
-| `atanh`                         |               2 |            1.1x |              11.2x |
+| `atanh`                         |               1 |            1.1x |              19.7x |
 | `asin`                          |               2 |            1.5x |              21.5x |
 | `asind`                         |               4 |               - |                  - |
 | `asinpi`                        |               2 |               - |                  - |

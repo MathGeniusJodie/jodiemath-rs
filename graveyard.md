@@ -892,6 +892,23 @@ faster on AVX-512, but 6% slower on AVX2 and 2% more latency.
 ### atanh: inline only the reachable log1p behavior
 **Shipped.** In its large arm, `v=2|x|/(1-|x|)` is nonnegative for in-domain input and `1+v≥1`, making denormal and zero handling unnecessary; the zero-input arm is discarded by `atanh`'s own select. Out-of-domain and NaN/infinity handling remain. Throughput improved 3.325→2.903 cycles/element (-12.7%) and latency 75.47→69.42 (-8.0%); exhaustive average/max error stayed 0.0037/2 ulp.
 
+### atanh: one divide, the addition theorem instead of a logarithm
+**Shipped.** The old version was already f32 only, but ran two divides, an 8-coefficient log and a small-argument
+polynomial. With `e = 2^-k`, `atanh(a) = k*ln(2)/2 + atanh(z)`, `z = (a + e*a + e - 1)/(1-a + e*(1+a))`, and `k = 0`
+gives `z = a`, so one 4-coefficient polynomial serves every input and the small arm is only a select.
+- `k` comes from subtracting the bits of `(1+a)/2` from those of `1-a`, with no divide. It stays shifted left by 23.
+- The numerator is rounded once: `(e-1)+a` is exact for `a >= 1/3` and `k <= 24`. The `[2^k, 2^(k+1)]` reduction is
+  what keeps `k` at 24 for the last input before 1; a centered one needs 25, where `e-1` rounds.
+- `z*(z2*p)` with a `2^-30` floor in `z2` has no denormal assists on normal inputs. `(z*z2)*p` has the same op count
+  but assists below `2^-96` (5.5 ns/op). The old version had them around `2^-50` to `2^-70` (5.7-7.8 ns/op).
+
+i5-1145G7: throughput 0.56-0.60 → 0.30-0.33 ns/op (1.8x), latency flat (18.8-21 → 18.6-21 ns); AVX2 (`x86-64-v3`)
+0.97 → 0.68 ns/op. Exhaustive avg/max 0.0037/2 → 0.0014/1. mca throughput 2.382 → 1.347 cycles/element, latency
+100.83 → 82.17.
+**Rejected:** `e-q` for `(e-1)+a` (one op fewer, about 4% faster, max 2) and `2*e*half_p - q` for the numerator (two
+fewer, 10% faster, max 3): `q` and `half_p` round below 0.5. Also 3 coefficients up to `|z| = 1/4`: with `e-q` up to
+8% faster but max 2; with `(e-1)+a`, a skewed `k` pick reaches max 12 near 0.94.
+
 ### coshm1: use a local small-input polynomial and subtract one for large inputs
 **Shipped.** The former `2*sinh_checked(x/2)^2` really did double sinh's relative error: at `[2,4)` its predicted 1.6581 avg / 9 max ulp matched actual 1.6587 / 9. Below `|x|=2`, a degree-3 fit of the residual after `x*(x/2)` avoids cancellation and preserves tiny-subnormal rounding; above it, `cosh_checked(x)-1` has no harmful cancellation. Exhaustive avg/max 0.0864/12 → 0.0287/4 (100M fuzz 0.0832/10 → 0.0287/4). Throughput-region instructions rose 97 → 108 (+11.3%), latency-region cycles 3468 → 3600 (+3.8%); a degree-4 fit halved ideal residual but did not change end-to-end 0.0287/4.
 
