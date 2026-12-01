@@ -9,7 +9,7 @@
 // result, and x inside the one octave where log2's own relative error is
 // undiluted by the integer exponent (m in [2^-0.5, 2^0.5), i.e. k == 0;
 // outside it |log2(x)| >= 0.5 divides the same absolute error down;
-// log2_parts' c == 1 step narrows that to [16/17, 16/15), still inside the
+// log2_parts' c == 1 step narrows that to [0.893, 1.115), still inside the
 // sweep). The exp half adds most of its error at |f| near 0.5, so some targets
 // sit just off half-integers: at integer ones f is ~0 and it costs nothing.
 // Random (x, y) pairs hit that corner with vanishing probability -- the

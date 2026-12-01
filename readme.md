@@ -104,9 +104,9 @@ All functions auto-vectorize, it's a hard requirement.
 | `diff_of_products`              |               1 |               - |                  - |
 | `cross2`                        |               1 |               - |                  - |
 | `ldexp`                         |               0 |               - |                  - |
-| `powf`                          |               1 |            0.7x |               7.1x |
+| `powf`                          |               1 |            0.7x |               7.7x |
 | `powf_pos`                      |               1 |               - |                  - |
-| `powf_unchecked (+)`            |               1 |            0.7x |               8.0x |
+| `powf_unchecked (+)`            |               1 |            0.7x |               8.9x |
 | `fmod`                          |               0 |               - |                  - |
 | `fmod_unchecked (+)`            |               0 |               - |                  - |
 | `fmod_checked`                  |               0 |               - |                  - |

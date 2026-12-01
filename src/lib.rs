@@ -2977,129 +2977,151 @@ pub fn clog(re: f32, im: f32) -> (f32, f32) {
 }
 
 /// `log2` of a positive f32 as the unevaluated sum `hi + lo`, good to about
-/// `2^-32` relative: what `powf` needs, since it multiplies the relative
+/// `2^-31` relative: what `powf` needs, since it multiplies the relative
 /// error by `|y*log2(x)| * ln(2) <= 104`.
 ///
 /// Not a [`Df32`]: `lo` holds the polynomial tail, up to `2^-9` of `hi`, so
-/// `hi` alone is too coarse to round to an exponent. `approx` is for that.
+/// `hi` alone is too coarse to round to an exponent. `rough` is for that.
 #[derive(Clone, Copy)]
 struct Log2Parts {
     hi: f32,
     lo: f32,
-    /// `hi + lo` rounded.
-    approx: f32,
+    /// `hi + lo` to `2^-12` relative, ready long before them.
+    rough: f32,
 }
 
-/// `log2_parts`' split of the octave `[16/17, 32/17)`. From each `from` on, `c`
-/// brings `m*c` back near 1 and `-log2(c)`, split as `hi + lo`, joins `k`.
+/// `log2_parts`' split of the octave `[0.893, 1.786)`. From each `from` on, `c`
+/// brings `m*c` back near 1 and `-log2(c) = hi/2^23 + lo` joins `k`. Before the
+/// first, `c` is 1.
 ///
-/// `c` is a multiple of 1/16, so `m*c - 1` is a multiple of `2^-27`, and being
-/// below 1/8 it fits an f32 exactly. `hi` is a multiple of `2^-16`, so `k + hi`
-/// is exact too. Each `from` is where `|m*c - 1|` crosses the previous step's.
+/// Where `|m*c - 1| < 1/4`, `c` a multiple of 1/8 makes it exact in f32. `hi` is
+/// a multiple of `2^7`, so `k + hi/2^23` is exact too.
 struct Log2Step {
     from: f32,
     c: f32,
-    hi: f32,
+    hi: i32,
     lo: f32,
 }
 
-const LOG2_STEPS: [Log2Step; 4] = [
-    Log2Step { from: 16.0 / 15.0, c: 14.0 / 16.0, hi: 12625.0 / 65536.0, lo: 2.866_028_4e-6 },
-    Log2Step { from: 16.0 / 13.0, c: 12.0 / 16.0, hi: 27200.0 / 65536.0, lo: -1.563_221_2e-6 },
-    Log2Step { from: 16.0 / 11.0, c: 10.0 / 16.0, hi: 44438.0 / 65536.0, lo: 1.836_753_3e-6 },
-    Log2Step { from: 32.0 / 19.0, c: 9.0 / 16.0, hi: 54400.0 / 65536.0, lo: -3.126_442_4e-6 },
+const LOG2_STEPS: [Log2Step; 2] = [
+    Log2Step { from: 1.115, c: 7.0 / 8.0, hi: 12625 << 7, lo: 2.866_028_4e-6 },
+    Log2Step { from: 1.34, c: 5.0 / 8.0, hi: 44438 << 7, lo: 1.836_753_3e-6 },
 ];
 
-/// Bits of 16/17, where `c == 1` hands over to 9/16 an octave down.
-const LOG2_STEP_SPLIT: i32 = 0x3f70_f0f1;
+/// Bits of 0.893, where `c == 1` hands over to 5/8 an octave down.
+const LOG2_STEP_SPLIT: i32 = 0x3f64_9ba6;
 
-/// `(ln(1+r) - r + r^2/2) / r^3` over `|r| <= 0.091`, `2^-37` relative to
-/// the smallest `|log2(x)|` each `r` occurs at.
-const LOG2_TAIL: [f32; 6] = [
-    0.333_333_34,
-    -0.25,
-    0.199_991_87,
-    -0.166_663_63,
-    0.144_673_82,
-    -0.126_189_14,
-];
+const TWO_LOG2_E: f32 = 2.0 * LOG2_E;
+const TWO_LOG2_E_LO: f32 = 2.0 * LOG2_E_LO;
+
+/// `(2*atanh(s) - 2*s) * log2(e) / s^3` in `s^2`, over `|s| <= 0.0884`,
+/// `2^-37.6` relative to the smallest `|log2(x)|` each `s` occurs at.
+const LOG2_TAIL: [f32; 3] = [0.961_796_7, 0.577_064_93, 0.416_232_65];
+
+/// `log2(1+r) / r` to `2^-12`, weighted the same way.
+const LOG2_ROUGH: [f32; 3] = [1.442_700_5, -0.727_964_3, 0.483_965_25];
 
 /// `log2(x)` for positive finite `x` (denormals included). The `powf` family's
 /// log half.
 ///
-/// With `EDGES`, also `hi == -inf` for `x == 0`, and `x` for inf and NaN (with
-/// a NaN `lo`). Those ride in `k`: the bit split below gives every bit pattern
-/// a finite `m`, so `k` passes through the final fma unchanged.
-///
-/// `m == 1` is in the `c == 1` step, so `log2` near 1 keeps its relative
-/// accuracy: nothing cancels against it.
+/// `edge`, for `x` 0, inf or NaN, makes `hi` -inf, inf or NaN (with a NaN `lo`). Those ride in `k`: the bit split below gives every bit pattern a
+/// finite `m`, so `k` passes through the final fma unchanged.
 #[inline(always)]
-#[allow(clippy::neg_cmp_op_on_partial_ord)] // `!(x < inf)` catches NaN too
-fn log2_parts<const EDGES: bool>(x: f32) -> Log2Parts {
+fn log2_parts(x: f32, edge: bool) -> Log2Parts {
     let tiny = x < f32::MIN_POSITIVE;
     let xs = if tiny { x * 16_777_216.0 } else { x };
-    // Decompose xs = 2^e * m, keeping e shifted left by 23: the fma that adds
-    // the step scales it back for free.
+    // Decompose xs = 2^e * m, keeping e shifted left by 23.
     let e = (xs.to_bits() as i32).wrapping_sub(LOG2_STEP_SPLIT) & !0x007f_ffff;
     let m = (xs.to_bits() as i32).wrapping_sub(e);
     let e = e.wrapping_sub(if tiny { 24 << 23 } else { 0 });
-    let (mut c, mut step_hi, mut step_lo) = (1.0, 0.0, 0.0);
-    // By value: by reference, LLVM merges the compares into range tests, which
-    // cost 10 more uops per vector.
-    for s in LOG2_STEPS {
-        // Both positive, so the bits compare like the floats, a little faster.
-        if m >= s.from.to_bits() as i32 {
-            (c, step_hi, step_lo) = (s.c, s.hi, s.lo);
-        }
-    }
-    let k = fma(e as f32, EXPONENT_STEP, step_hi);
-    let k = if EDGES && x == 0.0 { f32::NEG_INFINITY } else { k };
-    let k = if EDGES && !(x < f32::INFINITY) { x } else { k };
+    // Both positive, so the bits compare like the floats, a little faster.
+    // (Mapping over LOG2_STEPS instead costs 3 more uops.)
+    let [a, b] = LOG2_STEPS;
+    let past_a = m >= a.from.to_bits() as i32;
+    let past_b = m >= b.from.to_bits() as i32;
+    // Picks the current step's word by masked integer adds, one uop each on
+    // AVX-512. Float selects there are a broadcast and a blend.
+    let pick = |at_one: u32, at_a: u32, at_b: u32| {
+        let first = if past_a { at_a.wrapping_sub(at_one) } else { 0 };
+        let second = if past_b { at_b.wrapping_sub(at_a) } else { 0 };
+        at_one.wrapping_add(first).wrapping_add(second)
+    };
+    let c = f32::from_bits(pick(1.0f32.to_bits(), a.c.to_bits(), b.c.to_bits()));
+    let step_lo = f32::from_bits(pick(0, a.lo.to_bits(), b.lo.to_bits()));
+    let step_hi = pick(0, a.hi as u32, b.hi as u32) as i32;
+    let k = e.wrapping_add(step_hi) as f32 * EXPONENT_STEP;
+    // k is negative for 0 and positive for inf, so this overflows to the right
+    // sign, and x itself supplies a NaN.
+    let k = if edge { fma(k, 1e38, x) } else { k };
 
-    // ln(1+r) = r - r^2/2 + r^3*P(r) = hi + lo. The first two terms are exact:
-    // hi is their rounding and (r - hi) - r*r/2, the fma in lo, its error.
-    let r = fma(f32::from_bits(m as u32), c, -1.0);
-    let t = -0.5 * r;
-    let r2 = r * r;
-    let hi = fma(t, r, r);
+    // log2(m*c) = 2*atanh(s)*log2(e), s = r / (2 + r). r is exact, and so is
+    // rest = r - s*(2 + r): r - 2s is, as 2s is within a factor 2 of r.
+    let m = f32::from_bits(m as u32);
+    let r = fma(m, c, -1.0);
+    let s = r / fma(m, c, 1.0);
+    let rest = fma(-s, r, fma(-2.0, s, r));
+
+    let z = s * s;
     let p = LOG2_TAIL;
-    let p0 = fma(p[2], r, p[1]);
-    let p1 = fma(p[4], r, p[3]);
-    let rp = fma(fma(fma(p[5], r2, p1), r2, p0), r2, p[0] * r);
-    let lo = fma(rp, r2, fma(t, r, r - hi));
-
-    // k + (hi + lo)*log2(e). s + err is exactly k + hi*LOG2_E, as |k| is 0 or
-    // above the product. Df32::from_quick_fma doesn't fuse its s.
-    let s = fma(hi, LOG2_E, k);
-    let err = fma(hi, LOG2_E, k - s);
-    // err, step_lo and the LOG2_E_LO term are tiny next to lo, so summing them
-    // first leaves one rounding at lo's magnitude.
-    let l = fma(lo, LOG2_E, err + fma(hi, LOG2_E_LO, step_lo));
-    Log2Parts { hi: s, lo: l, approx: fma(lo, LOG2_E, s) }
+    let w = fma(fma(fma(p[2], z, p[1]), z, p[0]), z, TWO_LOG2_E_LO);
+    // k + s*2*log2(e). hi + err is exact: k is 0 or a multiple of 2^-16 coarse
+    // enough for k - hi to be.
+    let hi = fma(s, TWO_LOG2_E, k);
+    let err = fma(s, TWO_LOG2_E, k - hi);
+    // The quotient's rounding error moves the log by rest * log2(e) / (1 + s).
+    // Linear in s is enough at that size: 0.6% off at worst, 0.2% near s = 0.
+    let tail = fma(rest, fma(s, -1.454, 1.446), err + step_lo);
+    let q = LOG2_ROUGH;
+    Log2Parts {
+        hi,
+        lo: fma(s, w, tail),
+        rough: fma(fma(fma(q[2], r, q[1]), r, q[0]), r, k),
+    }
 }
+
+/// `exp2_log2_mul` evaluates its polynomial times this, so that the final
+/// scale's exponent offset is already in `p` and needs no add of its own.
+const EXP2_SCALE: f32 = 18_446_744_073_709_551_616.0; // 2^64
+
+/// `EXP2_SCALE * (2^f - 1)/f` over `|f| <= 0.52`, rel err `2^-27.9` of `2^f`.
+/// Wider than [`EXP2_E`]: `n` comes from `rough`, so `f` overshoots 0.5 a little.
+const EXP2_E_SCALED: [f32; 6] = [
+    EXP2_SCALE * LN_2,
+    EXP2_SCALE * 0.240_226_46,
+    EXP2_SCALE * 0.055_503_52,
+    EXP2_SCALE * 0.009_618_632_5,
+    EXP2_SCALE * 0.001_339_523_1,
+    EXP2_SCALE * 0.000_153_065_2,
+];
 
 /// `2^(l*y)`. The `powf` family's exp half.
 #[inline(always)]
 #[allow(clippy::neg_cmp_op_on_partial_ord)] // `!(|n| < 160)` catches NaN too
 fn exp2_log2_mul(l: Log2Parts, y: f32) -> f32 {
     const ROUND_MAGIC: f32 = 12582912.0; // 1.5 * 2^23
-    let nm = fma(l.approx, y, ROUND_MAGIC);
+    let nm = fma(l.rough, y, ROUND_MAGIC);
     let n = nm - ROUND_MAGIC;
-    // f = l*y - n, from the exact product of y and l.hi.
-    let v = l.hi * y;
-    let f = (v - n) + fma(l.lo, y, fma(l.hi, y, -v));
-    let p = fma(exp2_e_poly(f), f, 1.0);
-    // p * 2^n. nm's low bits are n in two's complement. 2^(n - floor(n/2)) goes
-    // in as an integer add into p's exponent field, which cannot leave the
-    // normal range, and 2^floor(n/2) as a multiply, which overflows or
-    // underflows as it should. Picking the halves by n's sign instead let LLVM
-    // run the multiply on the arm not taken, hitting denormal assists.
-    let half = (nm.to_bits() << 22) & 0xff80_0000; // floor(n/2) << 23
-    let rest = (nm.to_bits() << 23).wrapping_sub(half);
-    let scaled = f32::from_bits(p.to_bits().wrapping_add(rest));
-    let r = scaled * f32::from_bits(half.wrapping_add(1.0f32.to_bits()));
-    // Far out of range or NaN, where the bits above mean nothing.
-    let spec = if n <= 0.0 { 0.0 } else { n * f32::INFINITY };
+    let f = fma(l.lo, y, fma(l.hi, y, -n));
+    // Ends in Horner steps, not exp2_e_poly's Estrin: c[0] then absorbs one
+    // rounding instead of two, worth 0.2 ulp near f = -0.5.
+    let c = EXP2_E_SCALED;
+    let f2 = f * f;
+    let c12 = fma(c[2], f, c[1]);
+    let c34 = fma(c[4], f, c[3]);
+    let q = fma(fma(fma(c[5], f2, c34), f2, c12), f, c[0]);
+    let p = fma(q, f, EXP2_SCALE);
+    // p * 2^n / EXP2_SCALE in two steps. nm's low bits are n in two's
+    // complement and bit 22 is set for n >= 0, so up is 128 << 23 there, else 0.
+    // 2^(n - up) goes in as an integer add into p's exponent field, which cannot
+    // leave the normal range, and 2^(up - 64) as a multiply, which overflows or
+    // underflows as it should. A select by n's sign instead lets LLVM run the
+    // multiply on the arm not taken, hitting denormal assists.
+    let up = (nm.to_bits() << 8) & (128 << 23);
+    let scaled = f32::from_bits(p.to_bits().wrapping_add((nm.to_bits() << 23).wrapping_sub(up)));
+    let r = scaled * f32::from_bits(up | (63 << 23));
+    // Far out of range or NaN, where the bits above mean nothing. `n < 1` is
+    // `n <= 0` for an integer, but LLVM spends a negate on the latter.
+    let spec = if n < 1.0 { 0.0 } else { n * f32::INFINITY };
     if !(n.abs() < 160.0) {
         spec
     } else {
@@ -3114,13 +3136,15 @@ pub fn powf(x: f32, y: f32) -> f32 {
     let mag = powf_pos(x.abs(), y);
     // y - 2*rint(y/2), exact: 0 for even y, +-1 for odd, else neither. With a
     // floor, y = -1 + 2^-24 would round to odd.
-    let par = fma(-2.0, (y * 0.5).round_ties_even(), y);
+    let half = 0.5 * y;
+    let par = fma(-2.0, half.round_ties_even(), y);
     let odd = par.abs() == 1.0;
     let signed = if odd { mulsign(mag, x) } else { mag };
     // x in (-inf, 0). As float compares, LLVM makes this a class test and
     // expands it to a dozen ops.
     let neg_finite = x.to_bits().wrapping_sub(0x8000_0001) < 0x7f7f_ffff;
-    if neg_finite && y.abs() != f32::INFINITY && par != 0.0 && !odd {
+    // half == y only for an infinite y, or 0, which par already excludes.
+    if neg_finite && !odd && par != 0.0 && half != y {
         f32::NAN
     } else {
         signed
@@ -3130,8 +3154,10 @@ pub fn powf(x: f32, y: f32) -> f32 {
 /// `powf` for `x > 0` (or `x == +0.0`).
 #[inline(always)]
 pub fn powf_pos(x: f32, y: f32) -> f32 {
-    let mag = exp2_log2_mul(log2_parts::<true>(x), y);
-    if x == 1.0 || y == 0.0 {
+    // x is 0, inf or NaN. Leaving log2 finite at y == 0 makes the result 1.
+    let edge = x.to_bits().wrapping_sub(1) >= 0x7f7f_ffff && y != 0.0;
+    let mag = exp2_log2_mul(log2_parts(x, edge), y);
+    if x == 1.0 {
         1.0
     } else {
         mag
@@ -3147,7 +3173,7 @@ pub fn signed_pow(x: f32, y: f32) -> f32 {
 /// `powf` without domain or sign checks.
 #[inline(always)]
 pub fn powf_unchecked(x: f32, y: f32) -> f32 {
-    exp2_log2_mul(log2_parts::<false>(x), y)
+    exp2_log2_mul(log2_parts(x, false), y)
 }
 
 // Exact constants for (c + 0.055) / 1.055 in sRGB conversion.

@@ -324,6 +324,32 @@ chains paid as much as fewer uops. Also fixed: `powf(-2, -0.99999994)` was `-0.5
 **Search targets.** `powfsearch` only used near-integer `y*log2(x)`, where `f` is ~0 and the exp half adds no error.
 It now includes ones near half-integers, where avg is up to 0.19.
 
+### powf: atanh and one divide instead of the 5-step table, 5-10% faster
+**Shipped.** The previous entry's chain was not port-0 bound (41 of 53 cycles in `powf_unchecked`). The scheduler was:
+cycles track uops times chain depth, so both had to fall. 97.6-98.8 uops became 77 and `powf` 123.5 became 98.5:
+- **Log.** `s = r/(2+r)` in one divide, whose tail is 4x smaller than `ln(1+r)`'s near 1, so steps `{8,7,5}/8` and 3
+  coefficients replace `{16,14,12,10,9}/16` and 6. A zmm divide takes only 2 port-0 slots next to fmas. Its rounding
+  comes back exactly from `r - s*(2+r)` (2 fmas), times a linear fit of `log2(e)/(1+s)`. The exact factor of the first
+  order term alone is `(1-s)/2`; using that instead left `s^2` of the rounding behind and cost 2^-29.5 in the log.
+- **Steps** by masked integer adds on the bits of `c`, `lo` and the shifted exponent: 1 uop each, where float selects
+  were a broadcast and a blend.
+- **`n` from a 3-term polynomial in `r`** that does not wait for the divide. It overshoots `|f| = 0.5` by 0.03.
+- **Exp tail in Horner** at the end: `c[0]` takes one rounding, not two, worth 0.2 ulp and no throughput. That pays for
+  dropping the exact product (`f = fma(lo, y, fma(hi, y, -n))`, 3 ops fewer, rejected last time for 2 ulp).
+- **Glue.** 2^64-scaled coefficients absorb an add; one masked fma patches 0, inf and NaN; `y == 0` just disables that
+  patch; `y/2 != y` replaces the infinite-`y` test; `n < 1` instead of `n <= 0` saves LLVM's negate.
+
+`perf stat` cycles per element, i5-1145G7, per-element `y` / scalar `y`: `powf` 3.84->3.63 / 3.51->3.29 (-5 / -6%),
+`powf_pos` 3.42->3.10 / 3.41->3.09 (-9%), `powf_unchecked` 3.28->2.95 / 3.25->2.91 (-10%). Latency is a wash (-3 to
++3%, by harness). AVX2 at 16 lanes: -5 / -9%, -14 / -21%, -14%. The default width, AVX-512 and AVX2, is -5 to -19%.
+Accuracy: 0 of 10.07e9 adversarial pairs at 2 (worst 1.429 ulp before counting), avg 0.0032 and 0.0065 as before.
+**Rejected.** 2 steps `{4,3}/4`: 8 uops fewer, but no faster and up to 1.5-2.1 ulp. Normalizing `hi` to absorb the
+tail's roundings: no gain over the third step. Rounding `n` from `hi` or one fma: overshoots to 0.6-0.67 and 3 ulp.
+Estrin on the log tail: +4%. The old table with the new exp half: -2 to +8% against the old code, whichever variant. The old table with `LOG2_E`-scaled
+coefficients and integer-add steps: +9%.
+**Traps.** `LOG2_STEPS.map(|s| m >= ..)` as a bool array cost 3 uops over two plain bools. The quickbench of two builds
+run one after the other showed a 10% loss that was clock drift (`std` moved as much): interleave.
+
 ### remainder_wide: two exceptions to a claimed bitwise equivalence
 **Finding.** Compared with historical `remainder_checked`, `remainder_wide` differed by up to about 4 ulp on 2798/29M extreme-magnitude denormal-rescale cases, and flipped sign at 3/292M exact half-integer ties because an intermediate `.round()` corrected the tie twice. Neither exception was changed; they were documented and excluded from the equivalence test's domain. The tiers were not interchangeable: 8.186 versus 1.544 cycles/element and 142 versus 47 instructions for wide versus checked, reflecting wide's large-ratio contract.
 
