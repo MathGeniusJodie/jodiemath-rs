@@ -188,14 +188,13 @@ fn main() {
     bench!("log_2_unchecked", log_2_unchecked);
     bench!("std log2", |x: f32| x.log2());
     bench!("sin", sin);
+    // The wide tier takes the narrow one's band, so both are read against the
+    // same std row. std is slower on huge inputs, which flattered the wide rows;
+    // the wide reduction is branchless, so its throughput doesn't depend on the band.
+    bench!("sin_wide", sin_wide);
     bench!("std sin", |x: f32| x.sin());
     bench!("cos", cos);
-    bench!("sin_wide", sin_wide, Band::Large);
-    bench!("std sin_wide", |x: f32| x.sin(), Band::Large);
-    bench!("cos_wide", cos_wide, Band::Large);
-    bench!("std cos_wide", |x: f32| x.cos(), Band::Large);
-    bench!("tan_wide", tan_wide, Band::Large);
-    bench!("std tan_wide", |x: f32| x.tan(), Band::Large);
+    bench!("cos_wide", cos_wide);
     bench!("std cos", |x: f32| x.cos());
     bench!("sinpi", sinpi);
     bench!("cospi", cospi);
@@ -275,6 +274,7 @@ fn main() {
     ));
     bench!("atan2_pos", move |x: f32| atan2_pos(x, atan2_x2));
     bench!("tan", tan);
+    bench!("tan_wide", tan_wide);
     bench!("std tan", |x: f32| x.tan());
     bench!("erf", erf);
     bench!("erfc", erfc);

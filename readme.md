@@ -9,54 +9,54 @@ All functions auto-vectorize, it's a hard requirement.
 <!-- BEGIN generated:functions -->
 | function                        | max error (ulp) | latency speedup | throughput speedup |
 |:--------------------------------|----------------:|----------------:|-------------------:|
-| `cbrt`                          |               3 |            1.7x |              15.1x |
-| `cbrt_accurate`                 |               1 |            1.2x |               8.8x |
-| `cbrt_fast (+)`                 |             554 |            3.0x |              21.2x |
-| `cbrt_unchecked (+)`            |               3 |            2.0x |              19.4x |
-| `cbrt_accurate_unchecked (+)`   |               1 |            1.3x |              10.9x |
+| `cbrt`                          |               3 |            1.7x |              13.9x |
+| `cbrt_accurate`                 |               1 |            1.3x |               8.1x |
+| `cbrt_fast (+)`                 |             554 |            3.0x |              20.2x |
+| `cbrt_unchecked (+)`            |               3 |            2.1x |              18.7x |
+| `cbrt_accurate_unchecked (+)`   |               1 |            1.3x |              10.4x |
 | `rcbrt`                         |               1 |               - |                  - |
 | `pow_3_2`                       |               1 |               - |                  - |
 | `pow_2_3`                       |               1 |               - |                  - |
-| `log_2`                         |               1 |            1.0x |              10.5x |
-| `log_2_unchecked (+)`           |               1 |            1.1x |              12.9x |
-| `exp2`                          |               1 |            1.2x |              12.9x |
-| `exp2_checked`                  |               1 |            1.1x |              13.7x |
+| `log_2`                         |               1 |            1.0x |              10.4x |
+| `log_2_unchecked (+)`           |               1 |            1.1x |              12.5x |
+| `exp2`                          |               1 |            1.1x |              12.9x |
+| `exp2_checked`                  |               1 |            1.1x |              13.8x |
 | `exp10`                         |               2 |               - |                  - |
 | `exp10_checked`                 |               1 |               - |                  - |
-| `sin (\|x\|<2^24*pi)`           |               2 |            0.9x |              11.2x |
-| `cos (\|x\|<2^22*pi)`           |               2 |            1.0x |              13.3x |
-| `sin_wide (all f32)`            |               2 |            0.9x |              12.0x |
-| `cos_wide (all f32)`            |               2 |            0.8x |              10.3x |
+| `sin (\|x\|<2^24*pi)`           |               2 |            0.9x |              11.6x |
+| `cos (\|x\|<2^22*pi)`           |               2 |            0.9x |              12.9x |
+| `sin_wide (all f32)`            |               2 |            0.7x |               7.0x |
+| `cos_wide (all f32)`            |               2 |            0.7x |               6.1x |
 | `sinpi (all f32)`               |               2 |               - |                  - |
 | `cospi (all f32)`               |               2 |               - |                  - |
 | `tanpi (all f32)`               |               2 |               - |                  - |
 | `sinc_unnormalized (\|x\|<1e6)` |               2 |               - |                  - |
-| `ln`                            |               1 |            1.0x |              11.2x |
-| `ln_unchecked (+)`              |               1 |            1.1x |              13.4x |
-| `log10`                         |               1 |            1.1x |              13.1x |
-| `log10_unchecked (+)`           |               1 |            1.2x |              16.7x |
-| `log1p`                         |               2 |            1.2x |              13.5x |
+| `ln`                            |               1 |            1.1x |              10.5x |
+| `ln_unchecked (+)`              |               1 |            1.1x |              12.0x |
+| `log10`                         |               1 |            1.2x |              13.6x |
+| `log10_unchecked (+)`           |               1 |            1.3x |              16.8x |
+| `log1p`                         |               2 |            1.1x |              13.1x |
 | `log1pmx`                       |               3 |               - |                  - |
 | `log2p1`                        |               2 |               - |                  - |
 | `log10p1`                       |               2 |               - |                  - |
-| `exp`                           |               3 |            1.1x |              14.7x |
-| `expm1`                         |               2 |            1.2x |              23.6x |
-| `expm1_narrow`                  |               2 |            1.3x |              25.4x |
+| `exp`                           |               3 |            1.1x |              14.2x |
+| `expm1`                         |               2 |            1.2x |              23.0x |
+| `expm1_narrow`                  |               2 |            1.3x |              24.7x |
 | `expm1_checked`                 |               2 |               - |                  - |
-| `exp_checked`                   |               1 |            0.9x |              12.1x |
+| `exp_checked`                   |               1 |            0.9x |              12.2x |
 | `exp_m1_over_x_narrow`          |               2 |               - |                  - |
 | `exp2m1`                        |               2 |               - |                  - |
 | `exp10m1`                       |               3 |               - |                  - |
 | `sinh`                          |               3 |            1.1x |              14.3x |
-| `cosh`                          |               2 |            1.1x |              17.4x |
-| `sinh_throughput`               |               4 |            0.9x |              17.9x |
-| `cosh_throughput`               |               3 |            1.0x |              22.9x |
-| `sinh_narrow`                   |               3 |            1.2x |              18.4x |
+| `cosh`                          |               2 |            1.1x |              17.1x |
+| `sinh_throughput`               |               4 |            0.9x |              17.1x |
+| `cosh_throughput`               |               3 |            0.9x |              21.9x |
+| `sinh_narrow`                   |               3 |            1.1x |              18.0x |
 | `cosh_narrow`                   |               2 |            1.2x |              23.0x |
-| `sinh_checked`                  |               3 |            1.0x |              13.7x |
-| `cosh_checked`                  |               2 |            1.0x |              15.6x |
+| `sinh_checked`                  |               3 |            0.9x |              13.0x |
+| `cosh_checked`                  |               2 |            1.0x |              16.0x |
 | `coshm1`                        |               3 |               - |                  - |
-| `tanh`                          |               2 |            1.1x |              13.3x |
+| `tanh`                          |               2 |            1.1x |              13.5x |
 | `tanh_grad`                     |               4 |               - |                  - |
 | `sigmoid`                       |               3 |               - |                  - |
 | `sigmoid_grad`                  |               4 |               - |                  - |
@@ -67,21 +67,21 @@ All functions auto-vectorize, it's a hard requirement.
 | `silu`                          |               4 |               - |                  - |
 | `silu_checked`                  |               5 |               - |                  - |
 | `softsign`                      |               1 |               - |                  - |
-| `asinh`                         |               1 |            1.1x |              14.9x |
-| `acosh`                         |               1 |            1.0x |              13.5x |
-| `atanh`                         |               1 |            1.1x |              20.7x |
-| `asin`                          |               2 |            1.5x |              22.1x |
+| `asinh`                         |               1 |            1.1x |              14.4x |
+| `acosh`                         |               1 |            1.1x |              13.5x |
+| `atanh`                         |               1 |            1.1x |              21.4x |
+| `asin`                          |               2 |            1.6x |              22.1x |
 | `asind`                         |               4 |               - |                  - |
 | `asinpi`                        |               2 |               - |                  - |
-| `acos`                          |               2 |            1.5x |              26.8x |
+| `acos`                          |               2 |            1.5x |              26.9x |
 | `acosd`                         |               4 |               - |                  - |
 | `acospi`                        |               3 |               - |                  - |
-| `atan`                          |               3 |            1.4x |              20.6x |
-| `atan_latency`                  |               3 |            1.3x |              23.1x |
-| `atan_bounded`                  |               3 |            2.4x |              37.7x |
+| `atan`                          |               3 |            1.4x |              19.5x |
+| `atan_latency`                  |               3 |            1.3x |              22.4x |
+| `atan_bounded`                  |               3 |            2.5x |              35.7x |
 | `atand`                         |               3 |               - |                  - |
-| `tan (\|x\|<2^22*pi)`           |               4 |            1.1x |              16.2x |
-| `tan_wide`                      |               3 |            1.0x |              16.8x |
+| `tan (\|x\|<2^22*pi)`           |               4 |            1.1x |              15.6x |
+| `tan_wide`                      |               3 |            0.9x |              10.0x |
 | `erf`                           |               3 |               - |                  - |
 | `erfc (\|x\|<=10)`              |               6 |               - |                  - |
 | `erfinv`                        |               3 |               - |                  - |
@@ -89,10 +89,10 @@ All functions auto-vectorize, it's a hard requirement.
 | `logit`                         |               3 |               - |                  - |
 | `srgb_to_linear`                |               6 |               - |                  - |
 | `linear_to_srgb`                |               8 |               - |                  - |
-| `atan2`                         |               3 |            1.3x |              21.6x |
-| `atan2_latency`                 |               3 |            1.3x |              26.1x |
-| `atan2_unchecked (+)`           |               3 |            1.3x |              21.4x |
-| `atan2_pos`                     |               3 |            1.2x |              21.1x |
+| `atan2`                         |               3 |            1.3x |              20.6x |
+| `atan2_latency`                 |               3 |            1.3x |              25.0x |
+| `atan2_unchecked (+)`           |               3 |            1.4x |              20.5x |
+| `atan2_pos`                     |               3 |            1.2x |              20.2x |
 | `xlogy`                         |               2 |               - |                  - |
 | `xlog1py`                       |               3 |               - |                  - |
 | `rsqrt`                         |               1 |               - |                  - |
@@ -104,9 +104,9 @@ All functions auto-vectorize, it's a hard requirement.
 | `diff_of_products`              |               1 |               - |                  - |
 | `cross2`                        |               1 |               - |                  - |
 | `ldexp`                         |               0 |               - |                  - |
-| `powf`                          |               1 |            0.7x |               8.3x |
+| `powf`                          |               1 |            0.7x |               7.9x |
 | `powf_pos`                      |               1 |               - |                  - |
-| `powf_unchecked (+)`            |               1 |            0.7x |               9.3x |
+| `powf_unchecked (+)`            |               1 |            0.7x |               8.8x |
 | `fmod`                          |               0 |               - |                  - |
 | `fmod_unchecked (+)`            |               0 |               - |                  - |
 | `fmod_checked`                  |               0 |               - |                  - |
