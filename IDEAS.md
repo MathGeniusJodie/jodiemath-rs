@@ -123,32 +123,23 @@ These improve a function without costing speed, so any win is worth taking.
     without `vpshldvd`, and about 20 constants spill to the stack. LLVM has turned every source-level
     trick tried so far back into the same code.
   - Scalar latency is still ~3 ns worse than the old table version (window select and int-to-float).
-  - Explicit SIMD would buy AVX2 about 23% (graveyard, "pick the window words with vpermd"): four `vpermd`
-    replace the select tree, bit-identical, prototype in `examples/wide_simd_proto.rs`. It needs a vector or
-    slice API, which the crate doesn't have. AVX-512 gains ~1% for sin, 0 for cos, ~6% for tan, since its
-    loop is port-0-bound. The open question is the API, not the math. Check Zen and AVX2-only Intel first.
-  - A different reducer makes the API worth more (graveyard, "byte-granular windows and a 64-bit integer
-    product"): 16-entry byte-granular windows with `M = m << k` and an exact `vpmuludq` product. Same
-    exhaustive accuracy; vs the shipped functions, AVX-512 sin −23 to −28%, cos −19 to −23%, tan −13 to −15%.
-    AVX2 gets the same ~20% as the `vpermd` select (intrinsics prototype not kept). Scalar source
-    can't express it: 16-entry lookups become gathers, and its exact integer product alone is a wash in
-    portable code. The only portable route to the permute is `core::simd`'s `swizzle_dyn` (u8 only, so four
-    `vpermb` per word), which would also need a vector API. Untried: Zen 4/5, where `vpermd` and `vpmuludq`
-    cost differently and the FP scheduler, not port 0, was the limit.
+  - Explicit SIMD is the only big step left, and it needs a vector or slice API, which the crate doesn't have.
+    `examples/wide_simd_proto.rs` against the shipped `sin_wide`: AVX-512 1.63 → 1.35 cycles per element (16-entry
+    byte-granular windows, `M = m << k`, exact `vpmuludq` product; within 1 ulp), AVX2 4.9 → 3.75 (`vpermd` for the
+    select tree; bit-identical). Scalar source can't express either: 16-entry lookups become gathers. The open question
+    is the API, not the math. Untried: Zen 4/5, where `vpermd` and `vpmuludq` cost differently and the FP scheduler,
+    not port 0, was the limit, and AVX2-only Intel.
   - Measure with `examples/trig_bench.rs`, not quickbench: quickbench's band mask lets LLVM constant-fold
     the window. On the laptop, count `perf stat -e cycles:u` rather than timing: turbo drifts 2–3% between
     runs. Any other bench must fix the input/output offset (two `Vec`s 4K-alias, sin/tan +10%) and drop runs
     where the SMT sibling was busy (graveyard, "Wide-trig benchmarks: 4K aliasing, ...").
-  - On AVX-512 the loop is port-0-bound (graveyard, "keep port 0 off the head of the critical path"):
-    cos 35 of 36 cycles. Each port-0 µop moved to port 5, without lengthening the chain, is worth ~3%.
-    Untried, outside the reducer:
-    - `cos_wide`'s `|x| < 1` path evaluates a second polynomial (`cos_unit`, 6 port-0 µops) for every lane.
-      Feeding `x/2` (as `fma(x, -0.5, x)`, which also turns inf into NaN) to the shared `sinf_poly` and
-      finishing with `1 - 2s^2` as a masked fma would cost about 2. Error near `|x| = 1` is ~1 ulp.
-    - The `|s| <= 1` clamp is two port-0 ops (`vmaxps`, `vminps`). Tried (graveyard, "portable rewrites
-      after the port-0 pass"): `min(|s|, 1)` with the sign or'd back is bit-identical for `sin_wide` and
-      `cos_wide` over all 2^32 inputs, and gives cos −3.6% but sin +2.4%; the compare-and-mask form is
-      similar. Using it in `cos_wide` only is the untried, shippable part.
+  - On AVX-512 ports 0 and 5 are now balanced (graveyard, "drop the counts' mask, ..."), so only removing a µop
+    helps, ~2% each. Two known candidates, both blocked by LLVM: `w3` as one masked subtract (the mask comes out
+    inverted), and building `m` and `mf` as two `vpternlogd` instead of an and and two ors (it shares the and).
+  - Pi's low word is applied to `f` only. Applying it to `lo` as well (one fma) gives a correctly rounded reduction for
+    `sin(PI)` and `cos(FRAC_PI_2)`, both 1 ulp off now; only inputs within 2e-7 of a zero see it.
+  - `tan_wide`'s near lanes could be `r + (r y A) / d` instead of `n / d`: two fewer roundings on the result, for ~3
+    port-0 µops. Not measured.
 - **`exp_r_poly!`: compute `e^r - 1` and fold the `+ 1` into the caller.** `exp_reduce` already peels it.
   `exp_scaled`, `sigmoid`, `exp_neg_scaled64!` and `silu_checked` end in a multiply by an exact power of two, so
   each can absorb the `+1` as `fma(s, t, t)`. `exp` scales with an integer add, so it would have to keep the add. On the

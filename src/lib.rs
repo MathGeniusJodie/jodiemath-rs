@@ -620,6 +620,8 @@ fn parity(q: f32) -> f32 {
     fma(-2.0, (q * 0.5).floor(), q)
 }
 
+/// `pi * 2^-31` (the weight of `WideReduction::h`'s low bit) as a float, and
+/// what it lacks.
 const PI_UNIT: f32 = std::f32::consts::PI * (1.0 / 2147483648.0);
 const PI_UNIT_LO: f32 = -8.742278e-8 * (1.0 / 2147483648.0);
 
@@ -627,12 +629,14 @@ const PI_UNIT_LO: f32 = -8.742278e-8 * (1.0 / 2147483648.0);
 /// emulates it in about five, which made `sin_wide` 6% slower on AVX2.
 const UNSIGNED_CVT: bool =
     cfg!(target_feature = "avx512f") || !cfg!(any(target_arch = "x86", target_arch = "x86_64"));
-/// `reduce_pi_wide`'s `n1` and `n2` scale: unsigned conversion lets it keep
-/// both chunks in their place in the window word instead of shifting them down.
+/// `reduce_pi_wide`'s `n1` scale: unsigned conversion lets it keep the chunk
+/// in its place in the window word instead of shifting it down.
 const N1_SHIFT: u32 = if UNSIGNED_CVT { 8 } else { 0 };
+/// `n2`'s scale: a signed conversion only has room for 31 of its 32 bits.
+const N2_SHIFT: u32 = if UNSIGNED_CVT { 1 } else { 0 };
 
 /// Output of [`reduce_pi_wide`]:
-/// `|x|/pi + GRID/2^32 = (hi_part(h) + lo / SIGMA) * 2^-31 + tail/pi (mod 2)`.
+/// `|x|/pi + GRID/2^32 = ((h & !0x7f) - 2^30 + lo / SIGMA) * 2^-31 + tail/pi (mod 2)`.
 ///
 /// `h` is exact fixed point whose wraparound is the mod 2. `lo / SIGMA` is
 /// the rest of `h` (`(h & 0x7f) - 64`) plus the fraction below it, rounded
@@ -650,6 +654,9 @@ struct WideReduction<const GRID: u32> {
     off: bool,
 }
 
+/// Bit 30 of a [`WideReduction`] word: a quarter turn.
+const HALF: u32 = 1 << 30;
+
 impl<const GRID: u32> WideReduction<GRID> {
     /// Biased exponent of `reduce_pi_wide`'s rounded word `kb`. Doubling
     /// `kb`'s bits adds its exponent field times `2^24` to `h`, so choosing it
@@ -658,28 +665,46 @@ impl<const GRID: u32> WideReduction<GRID> {
     /// then fixes `SIGMA = 2^(KB_EXP - 151)`.
     const KB_EXP: u32 = {
         assert!(GRID % (1 << 24) == 0, "GRID must be a multiple of 2^24");
-        let e = GRID.wrapping_add(1 << 30) >> 24;
+        let e = GRID.wrapping_add(HALF) >> 24;
         // Keeps lo's resolution, SIGMA * 2^-24, a normal float.
         assert!(e >= 49 && e <= 254);
         e
     };
     const SIGMA: f32 = f32::from_bits((Self::KB_EXP - 24) << 23);
 
-    /// `pi * (hi + lo / SIGMA) * 2^-31 + tail`, rounded once at the end.
-    #[inline(always)]
-    fn angle(&self, hi: i32) -> f32 {
-        let f = hi as f32;
-        let lo_pi = const { PI_UNIT / Self::SIGMA };
-        let d = fma(self.lo, lo_pi, fma(f, PI_UNIT_LO, self.tail));
-        fma(f, PI_UNIT, d)
-    }
-
     /// `pi` times the signed distance from the reduction to the nearest
-    /// integer, and that integer's parity as a sign mask.
+    /// integer, or else to the nearest half-integer, rounded once at the end.
     #[inline(always)]
-    fn reduced_angle(&self) -> (f32, u32) {
-        (self.angle(hi_part(self.h)), self.h & SIGN_MASK)
+    fn angle(&self, from_integer: bool) -> f32 {
+        // h's low 31 bits as a signed field are the distance from the nearest
+        // half-integer: h is centred by a quarter turn, HALF, and adding
+        // another, which modulo 2^31 is a flip of the sign bit, makes it the
+        // distance from the nearest integer. Doubled, the field fills the word
+        // and needs no sign extension. Its low 7 bits are lo's, so the
+        // conversion is exact.
+        let flip = core::hint::select_unpredictable(from_integer, HALF, 0);
+        let f = (((self.h & 0x7fff_ff80) ^ flip) << 1) as i32 as f32;
+        let lo_pi = const { PI_UNIT / Self::SIGMA };
+        let d = fma(
+            self.lo,
+            lo_pi,
+            fma(f, const { PI_UNIT_LO * 0.5 }, self.tail),
+        );
+        fma(f, const { PI_UNIT * 0.5 }, d)
     }
+}
+
+/// `((hi:lo) << (t mod 32)) >> 32`, spelled so that LLVM's InstCombine makes it
+/// an `llvm.fshl` whose count needs no mask. The open-coded 32-bit form is
+/// only recognized later and keeps its `& 31`, 3% of the reduction on AVX-512,
+/// where `vpshldvd` masks for free; elsewhere the two cost the same. Not
+/// `u32::funnel_shl` because that is unstable. The match wants `32 - s` to have
+/// one use, so calls that share a `t` need different `COPY`s: they spell the
+/// same count in ways common subexpression elimination does not see through.
+#[inline(always)]
+fn funnel_shl<const COPY: u32>(hi: u32, lo: u32, t: u32) -> u32 {
+    let s = u64::from((t ^ (32 * COPY)) & 31);
+    ((u64::from(hi) << s) | (u64::from(lo) >> (32 - s))) as u32
 }
 
 /// Payne-Hanek reduction of `|x|` modulo `2*pi`, in 32-bit lanes only.
@@ -705,28 +730,22 @@ fn reduce_pi_wide<const GRID: u32>(b: u32) -> WideReduction<GRID> {
     // Bit 6 first: that level needs 5 selects, bit 5's then 4 (10 the other way).
     let v = |i: usize| sel(b1, K[i + 2], K[i]);
     let (v0, v1, v2, v3, v4) = (v(0), v(1), v(2), v(3), v(4));
-    let s = t & 31;
-    let funnel = |hi: u32, lo: u32| (hi << s) | ((lo >> 1) >> (31 - s));
     let (w0, w1) = (sel(b0, v1, v0), sel(b0, v2, v1));
     let (w2, w3) = (sel(b0, v3, v2), sel(b0, v4, v3));
-    let (x0, x1, x2) = (funnel(w0, w1), funnel(w1, w2), funnel(w2, w3));
-    // x0 = floor(beta * 2^31) mod 2^32; next 24 bits exact in n1, 24 more in
-    // n2. Both carry a scale 2^N1_SHIFT that mf undoes exactly, so the result
-    // does not depend on it.
+    let x0 = funnel_shl::<0>(w0, w1, t);
+    let x1 = funnel_shl::<1>(w1, w2, t);
+    let x2 = funnel_shl::<2>(w2, w3, t);
+    // x0 = floor(beta * 2^31) mod 2^32; next 24 bits exact in n1, then up to
+    // 32 more, rounded, in n2. Their scales 2^N1_SHIFT and 2^N2_SHIFT are
+    // undone exactly by mf and tail_unit. n2 depends on the exponent alone, and
+    // rounds the same from 31 bits as from 32 for all but one, where no result
+    // shows it: both conversions agree over all 2^32 inputs of every caller.
+    let n2 = (x1 << 24) | (x2 >> 8);
     let (n1, n2) = if UNSIGNED_CVT {
-        // Masking instead of shifting keeps n1 off port 0 on AVX-512. n2
-        // could skip its mask and keep 8 more bits, rounded: 1% faster, but
-        // it moves 30 hard cases by an ulp either way, cos(FRAC_PI_2) to 1.
-        (
-            (x1 & !0xff) as f32,
-            (((x1 << 24) | (x2 >> 8)) & !0xff) as f32,
-        )
+        // Masking instead of shifting keeps n1 off port 0 on AVX-512.
+        ((x1 & !0xff) as f32, n2 as f32)
     } else {
-        // Both fit in 24 bits, so signed conversion is exact.
-        (
-            (x1 >> 8) as f32,
-            (((x1 << 16) & 0x00ff_0000) | (x2 >> 16)) as f32,
-        )
+        ((x1 >> 8) as i32 as f32, (n2 >> 1) as i32 as f32)
     };
     // Everything below is in units of 2^-31 half-turns, scaled by SIGMA so
     // that kb's exponent field is the offset h needs (see KB_EXP).
@@ -745,8 +764,11 @@ fn reduce_pi_wide<const GRID: u32>(b: u32) -> WideReduction<GRID> {
     // magnitude <= 2^24 because round(p) <= 2^24 - 64.
     let l = f32::from_bits((h & 0x7f) | ((e - 1) << 23));
     let lo = fma(mf, n1, l - (kb - f32::from_bits((e - 1) << 23)));
-    // n2 sits 2^24 below n1 in the window, at the same scale.
-    let tail_unit = const { PI_UNIT * (1.0 / 16777216.0) / WideReduction::<GRID>::SIGMA };
+    // The rest is m * n2 * 2^-(55 + N2_SHIFT).
+    let tail_unit = const {
+        let n2_unit = f32::from_bits((127 + N1_SHIFT - 31 - N2_SHIFT) << 23);
+        PI_UNIT * n2_unit / WideReduction::<GRID>::SIGMA
+    };
     let tail = n2 * (mf * tail_unit);
     WideReduction {
         h,
@@ -777,50 +799,52 @@ const _: () = {
     assert!(max <= N1_MAX);
 };
 
-/// The centred part of a reduction word that is a multiple of 128, so its
-/// conversion to f32 is exact.
+/// `lead + lead * y * p(y)` for a cubic `p`. Keeps the sign of a zero `lead`.
 #[inline(always)]
-fn hi_part(h: u32) -> i32 {
-    (h & 0x7fff_ff80) as i32 - (1 << 30)
+fn cubic_tail(c: [f32; 4], y: f32, lead: f32) -> f32 {
+    let p = fma(fma(fma(c[3], y, c[2]), y, c[1]), y, c[0]);
+    // `+ 0.0` turns y*lead = -0 into +0, so p times it is -0 (p < 0) and the
+    // sum keeps lead's zero.
+    fma(p, fma(y, lead, 0.0), lead)
 }
 
-/// `clamp(-1, 1)` that keeps NaN.
-#[inline(always)]
-fn clamp_unit(s: f32) -> f32 {
-    let s = if s < -1.0 { -1.0 } else { s };
-    if s > 1.0 {
-        1.0
-    } else {
-        s
-    }
-}
+/// `sin r = cubic_tail(SIN_REDUCED, r * r, r)` for every reduced angle of the
+/// wide tier, `|r| <= 1.5707965`. Never exceeds 1 in magnitude, so it needs no
+/// clamp (pinned by the `sin_reduced_stays_within_one` test). Tuned for that
+/// and for average error by `examples/sinpoly_tune.rs`.
+const SIN_REDUCED: [f32; 4] = [-0.1666666, 0.008333069, -0.00019809659, 2.6054365e-6];
+/// `cos r = cubic_tail(COS_UNIT, r * r, 1.0)` for `|r| <= 1`: relative error
+/// 2^-30 (weighted Remez, `tools/remez_trig.py`).
+const COS_UNIT: [f32; 4] = [-0.49999997, 0.04166646, -0.0013882959, 2.4118643e-5];
 
 /// Computes `sin(x)` with no magnitude limit across all finite f32.
 #[inline(always)]
 pub fn sin_wide(x: f32) -> f32 {
     let b = x.to_bits();
     let red = reduce_pi_wide::<0>(b);
-    let (r, parity) = red.reduced_angle();
-    let r = f32::from_bits(r.to_bits() ^ parity ^ (b & SIGN_MASK));
+    let r = red.angle(true);
+    let r = f32::from_bits(r.to_bits() ^ ((red.h ^ b) & SIGN_MASK));
     // fma(x, 0.0, x) is x, or NaN for inf.
     let r = if red.off { fma(x, 0.0, x) } else { r };
-    clamp_unit(sinf_poly(r))
+    cubic_tail(SIN_REDUCED, r * r, r)
 }
 
 /// Computes `cos(x)` with no magnitude limit across all finite f32.
 #[inline(always)]
 pub fn cos_wide(x: f32) -> f32 {
-    let b = x.to_bits();
-    let red = reduce_pi_wide::<{ 1 << 30 }>(b);
-    let (r, parity) = red.reduced_angle();
-    let c = clamp_unit(sinf_poly(f32::from_bits(r.to_bits() ^ parity)));
-    // Near 1 the odd poly at pi/2 - |x| is noisy by half an ulp; 1 + y*C(y)
-    // is not. fma(x, 0.0, x) is x, or NaN for inf.
-    if red.off {
-        cos_unit(fma(x, 0.0, x))
-    } else {
-        c
-    }
+    let red = reduce_pi_wide::<HALF>(x.to_bits());
+    let r = red.angle(true);
+    let r_signed = f32::from_bits(r.to_bits() ^ (red.h & SIGN_MASK));
+    // Near 1 the odd poly at pi/2 - |x| is noisy by half an ulp and 1 + y*C(y)
+    // is not. The two share their evaluation; only the operands differ.
+    // Selects, not branches: LLVM would merge those and evaluate both sides.
+    let off = red.off;
+    let sel = core::hint::select_unpredictable::<f32>;
+    // fma(x, 0.0, 1.0) is 1, or NaN for inf.
+    let lead = sel(off, fma(x, 0.0, 1.0), r_signed);
+    let y = sel(off, x * x, r * r);
+    let c = |i: usize| sel(off, COS_UNIT[i], SIN_REDUCED[i]);
+    cubic_tail([c(0), c(1), c(2), c(3)], y, lead)
 }
 
 /// Largest magnitude [`wrap_pi`] can return: the largest `f32` whose *exact*
@@ -841,50 +865,30 @@ fn sincos_quarter(r: f32) -> (f32, f32) {
     (fma(sp, fma(y, r, 0.0), r), fma(cp, y, 1.0))
 }
 
-/// `cos r` for `|r| <= 1`: relative error 2^-30 (weighted Remez,
-/// `tools/remez_trig.py`).
-#[inline(always)]
-fn cos_unit(r: f32) -> f32 {
-    let c: [f32; 4] = [-0.49999997, 0.04166646, -0.0013882959, 2.4118643e-5];
-    let y = r * r;
-    let cp = fma(fma(c[3], y, c[2]), y * y, fma(c[1], y, c[0]));
-    fma(cp, y, 1.0)
-}
-
-/// `(sin r, cos r)` for `|r| <= 1`: relative error 2^-34 and 2^-30.
-/// Keeps the sign of zero.
-#[inline(always)]
-fn sincos_unit(r: f32) -> (f32, f32) {
-    let s: [f32; 4] = [-0.16666667, 0.008333316, -0.00019836116, 2.69481e-6];
-    let y = r * r;
-    let y2 = y * y;
-    let sp = fma(fma(s[3], y, s[2]), y2, fma(s[1], y, s[0]));
-    (fma(sp, fma(y, r, 0.0), r), cos_unit(r))
-}
-
 /// Computes `tan(x)` with no magnitude limit across all finite f32.
 #[inline(always)]
 pub fn tan_wide(x: f32) -> f32 {
     let b = x.to_bits();
     let red = reduce_pi_wide::<0>(b);
-    let (h, off) = (red.h, red.off);
-    // Beyond a quarter turn, reduce onto the cos grid instead and use
-    // tan(t) = -cos(t - pi/2) / sin(t - pi/2): |r| stays within pi/4.
-    // Off the window |x| < 1 already, and r = x.
-    let near = (h ^ (h << 1)) & (1 << 30) != 0 || off;
+    // Beyond a quarter turn, reduce to the nearest half-integer instead and
+    // use tan(t) = -1 / tan(t - pi/2): |r| stays within pi/4. Off the window
+    // |x| < 1 already, and r = x. The quarter turns around an integer are the
+    // ones where an eighth of a period more sets bit 30.
+    let near = red.h.wrapping_add(HALF / 2) & HALF != 0 || red.off;
     // Selects, not branches: `near` is a coin flip for arbitrary inputs.
-    let sel = core::hint::select_unpredictable::<u32>;
-    let hi = sel(
-        near,
-        hi_part(h) as u32,
-        hi_part(h.wrapping_add(1 << 30)) as u32,
-    );
-    let r = red.angle(hi as i32);
-    let r = f32::from_bits(r.to_bits() ^ (b & SIGN_MASK) ^ sel(near, 0, SIGN_MASK));
-    let r = if off { fma(x, 0.0, x) } else { r };
-    let (s, c) = sincos_unit(r);
-    let (n, d) = core::hint::select_unpredictable(near, (s, c), (c, s));
-    n / d
+    let sel = core::hint::select_unpredictable::<f32>;
+    let r = red.angle(near);
+    let r = f32::from_bits(r.to_bits() ^ (b & SIGN_MASK));
+    let r = sel(red.off, x, r);
+    // tan r = n/d for |r| <= 1 (rational Remez, relative error 3e-10, then
+    // tuned in f32). Infinity gives inf/inf = NaN. Keeps the sign of zero like
+    // `cubic_tail`.
+    let p: [f32; 2] = [-0.11151068, 0.001085489];
+    let q: [f32; 2] = [-0.444844, 0.016033424];
+    let y = r * r;
+    let n = fma(fma(p[1], y, p[0]), fma(y, r, 0.0), r);
+    let d = fma(fma(q[1], y, q[0]), y, 1.0);
+    sel(near, n, d) / sel(near, d, -n)
 }
 
 /// Core of cbrt for normal finite x: bit-trick seed followed by degree-3 polynomial correction.
@@ -3315,6 +3319,19 @@ mod tests {
         assert_eq!(log_2(2.0), 1.0);
         assert_eq!(log_2(4.0), 2.0);
         assert_eq!(log_2(8.0), 3.0);
+    }
+
+    /// `sin_wide` and `cos_wide` have no clamp: this is why they need none.
+    #[test]
+    fn sin_reduced_stays_within_one() {
+        // The reduction stays within 2^30 + 66 units of 2^-31 half-turns (see
+        // WideReduction), so r <= 1.5707965. Below 1.5 sin is at most 0.9975
+        // and no rounding error gets it to 1.
+        for b in 1.5f32.to_bits()..=1.5707965f32.to_bits() {
+            let r = f32::from_bits(b);
+            let s = cubic_tail(SIN_REDUCED, r * r, r);
+            assert!(s <= 1.0, "sin({r}) = {s}");
+        }
     }
 
     fn ulp_error(

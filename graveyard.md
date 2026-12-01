@@ -732,6 +732,70 @@ lowered the high half as even/odd `vpmuludq` but recomputed the product for the 
 element, port 0 29.8 → 29.7 per 16 lanes). The integer `mulhu` and `mullo` cost the same port-0 µops as `kb`, `lo` and
 the `n1`/`n2` conversions they replace.
 
+### reduce_pi_wide: drop the counts' mask, n2's mask and the clamp; one-cubic cos, rational tan
+**Shipped.** i5-1145G7, cycles per 16 lanes (min of 60 interleaved `perf_event` runs, SMT sibling idle, no 4K
+aliasing), AVX-512: sin 30.0 → 26.1 (−13%), cos 35.1 → 28.6 (−18%), tan 40.2 → 33.5 (−17%). Port 0 / port 5 µops:
+29/26 → 26/24, 35/25 → 27/28, 34/34 → 28/29. AVX2 (`x86-64-v3`): −7%, −5%, −10%. Scalar latency chain: 84.8 → 79.8,
+80.9 → 78.1, 99.3 → 90.6 cycles. `tools/ab.sh` throughput: 0.461 → 0.392, 0.527 → 0.435, 0.633 → 0.514 ns. Exhaustive
+avg/max ulp also improved: sin 0.12691/2 → 0.12132/2 (839k → 169k results at 2 ulp), cos 0.12705/2 → 0.12147/2, tan
+0.23070/3 → 0.23021/3 (156k → 75k results at 3 ulp). Avg over `|x| < 1` alone: sin 0.00138 → 0.00130, cos
+0.00154 → 0.00137, tan 0.0282 → 0.0315 (max 3 → 2). The pieces:
+- *Funnel count.* LLVM only recognizes `(hi << s) | ((lo >> 1) >> (31 - s))` as a funnel in instruction selection,
+  where `s = t & 31` has three uses and stays. A truncated 64-bit funnel is matched earlier, by InstCombine, and the
+  count's mask goes: −1 µop, −3 to −4%. The match wants `32 - s` to have one use, so the three counts are spelled
+  differently (`(t ^ 32k) & 31`) to get past CSE. Shared counts give real 64-bit shifts. `if s == 0 { hi } else { .. }`
+  does not work either: InstCombine moves the compare onto `u` first, and 78 instructions come out instead of 66.
+  Same cost as before on AVX2, NEON and RVV (`llc`).
+- *n2 unmasked.* Rejected before for moving `cos(FRAC_PI_2)` to 1 ulp for 1%; with everything else on two ports it is
+  worth 2 to 4%. It still moves `cos(FRAC_PI_2)` off, and `tan(FRAC_PI_2)` on; `sin(PI)` is 1 ulp either way. All of
+  these are luck, because pi's low word is applied to `f` and not to `lo`. Applying it to `lo` too, one more fma, gives
+  a correctly rounded `r` for `sin(PI)`, `cos(FRAC_PI_2)` and the other small multiples tried (of the 269 sin and cos
+  inputs with `|r| < 2e-7`, 68 → 46 are not correctly rounded).
+- *No clamp.* Horner instead of Estrin rounds less, and coefficients tuned for it keep every `r` in the reduction's
+  range at or below 1 (a unit test checks all of them). −2 port-0 µops and −8 cycles of latency, and more accurate.
+- *cos.* The sin cubic and the `|x| < 1` cos cubic are one Horner chain with selected coefficients. The parity xor
+  is also the blend, with `fma(x, 0, 1)` as the other side, so it passes inf on as NaN.
+- *tan.* `r (1 + p0 y + p1 y^2) / (1 + q0 y + q1 y^2)` (3.3e-10 over `|r| <= 1`, `tools/remez_tan.py`) replaces a sin
+  and a cos polynomial, 6 fma-class ops for 11, and inf/inf is NaN for free. Moving to the other grid is a flip of bit
+  30, and converting the doubled field saves the sign extension.
+
+**Finding.** Everything about a window (`x0`, `n1`, `n2`) depends on the exponent alone: there are 128 of them, so a
+claim about them can be a const assert or a table instead of an argument. Two uses. (1) `n2` rounds the same from 31
+bits (the signed conversion AVX2 has) as from 32 for 127 of the 128; the other, `e = 250`, never shows, and AVX-512 and
+AVX2 builds hash the same over all 2^32 inputs of all three functions. (2) How much an error in the window's last
+word matters is computable per exponent from the smallest remainder over all mantissas (both grids). The error in `w3`
+that costs 2^-25 relative at the hardest input is at least 2^21.6, 2^25.2, 2^16.1 and 2^21.0 for q = 0..3: about its
+top 11, 7, 16 and 11 bits are all that count, and up to `s = 20` none do.
+
+**Finding.** After this, sin's loop is 50 µops on two ports: 26 cycles of port 0, 25 for the sum. A port-0 µop moved
+to port 5 is no longer worth anything, only a removed one is (~2%). About 16 of them extract the window.
+
+**Rejected, all measured.**
+- *`w3` from a coincidence.* K6 and K2 agree to 9 bits, so for odd q `w3 = (K4 + K6) - w1` is exact at q = 3 and 2^22
+  off at q = 1, where 2^25 is fine: 14, 10 and 18 of 2^32 results move, by an ulp. One masked subtract for two
+  selects, except that LLVM's `vptestnmd` masks the other side, so it is a subtract and a move. Reversing the
+  subtraction (`u = D - b`) fixes the polarity but turns the funnel into a right shift by `31 - s` over the string one
+  bit earlier, where the coincidence is gone. AVX2 gained 1-2%. (Subtracting from `v2` is folded back into a select.)
+- *Late summation.* Run the polynomial on a rough `f * pi` and add `(f, d)` in the last fma, so `f` can be a rounded
+  conversion of `2h` and the `l` path goes: 24/25 µops, 25.6 cycles, but avg ulp for `|x| >= 1` goes 0.25 → 0.37, as
+  the rough argument's rounding is amplified by `cos r - 1`. With the argument accurate and `f` rounded, 0.305; with
+  `f` exact and added late, 0.20 but 29 cycles.
+- *Masks instead of the `|x| < 1` select and the NaN fma.* Every lane's `fma(x, 0, x)` can come from masks on five
+  existing ops. LLVM makes 26 port-5 µops of it (28.1 cycles). AVX2 +10%.
+- *pi's low word in the polynomial* (`y = r*r + kappa`, `kappa = -6 delta`): 25.9 against 26.2 cycles, avg ulp for
+  `|x| >= 1` 0.30 (coefficients not retuned), and 101 of the 269 tiny inputs are not correctly rounded.
+- *`lo + m*2^-56*n2` as an fma with an exponent-shifted `mf`:* 26.8, a longer critical chain. *Integer `l - kb`:*
+  29.3, though that version also rescaled `lo` with an extra multiply.
+- *cos `1 - 2 sin(x/2)^2`* for `|x| < 1`: 28.2 cycles, but +10% scalar latency and 0.0020 avg for `|x| < 1`. Doubling
+  `s` by an integer add on its exponent makes inf 0, so `inf * 0` gives the NaN.
+- *Plain `if off` several times:* LLVM merges the branches and evaluates the polynomial on both sides.
+- On paper only: 64-bit funnels (more µops), f64 coarse windows (blends), leading-one split of `m` (needs the mantissa
+  alone as a float), unit 2^-25 so `f` is exact (the tail then needs three words), IFMA (8 lanes per µop).
+
+**Finding.** The byte-granular reducer with the new kernel, kept this time (`examples/wide_simd_proto.rs`): 38 µops
+on the two vector ports, 1.35 cycles per element against 1.63, 334 of 2^32 results differ by an ulp. AVX2 with `vpermd`: 3.75
+against 4.9, bit-identical.
+
 ### sin: use a coarse magic grid and round the small correction again
 **Shipped.** A multiple-of-four coarse quotient grid followed by a second magic round of its small correction extended the documented domain from `2^22*pi` to `2^24*pi` (5.2707178e7) for one extra add. Throughput barely moved, 1.776→1.778 cycles/element, with unchanged 64-cycle latency; exhaustive scoring of all 2,559,713,206 in-domain f32 patterns gave 0.0457 avg / 2 max ulp. The quotient must remain an exactly representable f32 integer, which makes 2^24 the natural limit for this architecture. A `cvtps2dq` alternative reached the same range but cost 1.906 cycles/element and 75-cycle latency, plus an out-of-range guard. The analogous coarse grid for `cos` was wrong even inside its old domain (0.2806 avg / 2 max to 0.4523 / 205), because its half-integer quotient needs a different correction; `tan` retained its shared reduction with `cos` rather than paying 105→120 instructions for byte-identical results.
 

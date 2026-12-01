@@ -1,30 +1,32 @@
 // Scores sin(x) ~= x + x^3*(c0 + c1 y + c2 y^2 + c3 y^3), y = x^2, over every
 // f32 in [0, 1.5707965] (the reach of every caller's reduced argument): max
 // and mean ulp against f64 sin rounded to f32, and how many results exceed 1.
-//   cargo run --release --example sinpoly_tune [c0 c1 c2 c3]   (score)
-//   cargo run --release --example sinpoly_tune search c0 c1 c2 c3
+//   cargo run --release --example sinpoly_tune [wide] [c0 c1 c2 c3]   (score)
+//   cargo run --release --example sinpoly_tune [wide] search c0 c1 c2 c3
+// The default is lib.rs's Estrin `sinf_poly`; `wide` is the Horner `cubic_tail`
+// with `SIN_REDUCED`, which must never exceed 1 because the wide tier has no
+// clamp.
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const BLOCK: usize = 4096;
 const TOP: u32 = 0x3fc9_0fdc; // 1.5707965
 
 #[inline(always)]
-fn poly(x: f32, c: [f32; 4]) -> f32 {
+fn poly<const WIDE: bool>(x: f32, c: [f32; 4]) -> f32 {
     let y = x * x;
-    let y2 = y * y;
     let x3 = y * x;
-    let a = c[1].mul_add(y, c[0]);
-    let b = c[3].mul_add(y, c[2]);
-    let p = b.mul_add(y2, a);
+    let p = if WIDE {
+        c[3].mul_add(y, c[2]).mul_add(y, c[1]).mul_add(y, c[0])
+    } else {
+        let a = c[1].mul_add(y, c[0]);
+        let b = c[3].mul_add(y, c[2]);
+        b.mul_add(y * y, a)
+    };
     p.mul_add(x3, x)
 }
 
-fn score(c: [f32; 4]) -> (u64, f64, u64) {
-    score_from(c, 0)
-}
-
 /// Score over [from, 1.5707965] only.
-fn score_from(c: [f32; 4], from: u32) -> (u64, f64, u64) {
+fn score_from<const WIDE: bool>(c: [f32; 4], from: u32) -> (u64, f64, u64) {
     let threads = std::thread::available_parallelism().map_or(8, |n| n.get());
     let next = AtomicU64::new(from as u64);
     let parts: Vec<(u64, u64, u64, u64)> = std::thread::scope(|s| {
@@ -43,7 +45,7 @@ fn score_from(c: [f32; 4], from: u32) -> (u64, f64, u64) {
                             *v = f32::from_bits((base as u32 + k as u32).min(TOP));
                         }
                         for (y, &x) in ys.iter_mut().zip(xs.iter()) {
-                            *y = poly(x, c);
+                            *y = poly::<WIDE>(x, c);
                         }
                         for k in 0..BLOCK {
                             if base + k as u64 > TOP as u64 {
@@ -73,8 +75,19 @@ fn score_from(c: [f32; 4], from: u32) -> (u64, f64, u64) {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let default = [-0.166_666_6_f32, 8.3330662e-3, -1.9809603e-4, 2.6057806e-6];
+    let mut args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|a| a == "wide") {
+        args.remove(1);
+        let shipped = [-0.1666666, 0.008333069, -0.00019809659, 2.6054365e-6];
+        run(&args, shipped, score_from::<true>);
+    } else {
+        let shipped = [-0.166_666_6, 8.3330662e-3, -1.9809603e-4, 2.6057806e-6];
+        run(&args, shipped, score_from::<false>);
+    }
+}
+
+fn run(args: &[String], default: [f32; 4], score_from: impl Fn([f32; 4], u32) -> (u64, f64, u64)) {
+    let score = |c| score_from(c, 0);
     let search = args.get(1).is_some_and(|a| a == "search");
     let off = if search { 2 } else { 1 };
     let mut c = default;

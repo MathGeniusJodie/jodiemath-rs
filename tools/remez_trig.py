@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Weighted Remez fits for the [-pi/4, pi/4] sin/cos pair used by tan_wide.
+"""Weighted Remez fits for a sin/cos pair: `sincos_quarter` (R = pi/4) and
+`COS_UNIT` (R = 1).
 
   sin(r) ~= r + r^3 * S(r^2),   cos(r) ~= 1 + r^2 * C(r^2)
 
